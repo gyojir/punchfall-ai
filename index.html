@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>オープンワールド - 探索ゲーム</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+  <!-- UI オーバーレイ -->
+  <div id="ui-overlay">
+    <div id="controls-panel">
+      <h2>操作方法</h2>
+      <ul>
+        <li><strong>W/A/S/D</strong> - 移動</li>
+        <li><strong>スペース</strong> - ジャンプ</li>
+        <li><strong>Shift</strong> - ダッシュ</li>
+        <li><strong>マウス</strong> - カメラ回転</li>
+        <li><strong>ESC</strong> - カーソル解除</li>
+      </ul>
+    </div>
+    <div id="info-panel">
+      <div id="fps-counter">FPS: 0</div>
+      <div id="position-info">位置: (0, 0, 0)</div>
+    </div>
+  </div>
+
+  <!-- ローディング画面 -->
+  <div id="loading-screen">
+    <div class="loading-content">
+      <h1>オープンワールド</h1>
+      <div class="loading-bar">
+        <div class="loading-progress"></div>
+      </div>
+      <p>ワールドを生成中...</p>
+    </div>
+  </div>
+
+  <!-- Three.js -->
+  <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+
+    // ゲーム設定
+    const config = {
+      playerHeight: 1.8,
+      playerSpeed: 5,
+      playerSprintSpeed: 10,
+      jumpStrength: 8,
+      gravity: 20,
+      mouseSensitivity: 0.002,
+      worldSize: 200,
+      renderDistance: 150
+    };
+
+    // シーン、カメラ、レンダラーの設定
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(0x87ceeb, 50, config.renderDistance);
+    scene.background = new THREE.Color(0x87ceeb);
+
+    const camera = new THREE.PerspectiveCamera(
+      75,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      config.renderDistance
+    );
+    camera.position.set(0, config.playerHeight, 0);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    // ライティング
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambientLight);
+
+    const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    directionalLight.position.set(50, 100, 50);
+    directionalLight.castShadow = true;
+    directionalLight.shadow.camera.left = -100;
+    directionalLight.shadow.camera.right = 100;
+    directionalLight.shadow.camera.top = 100;
+    directionalLight.shadow.camera.bottom = -100;
+    directionalLight.shadow.camera.near = 0.1;
+    directionalLight.shadow.camera.far = 200;
+    directionalLight.shadow.mapSize.width = 2048;
+    directionalLight.shadow.mapSize.height = 2048;
+    scene.add(directionalLight);
+
+    // 地面の作成
+    const groundGeometry = new THREE.PlaneGeometry(config.worldSize, config.worldSize, 50, 50);
+    const vertices = groundGeometry.attributes.position.array;
+
+    // 地形に起伏を追加
+    for (let i = 0; i < vertices.length; i += 3) {
+      const x = vertices[i];
+      const y = vertices[i + 1];
+      vertices[i + 2] = Math.sin(x * 0.1) * Math.cos(y * 0.1) * 2 +
+        Math.sin(x * 0.05) * 1.5;
+    }
+    groundGeometry.computeVertexNormals();
+
+    const groundMaterial = new THREE.MeshStandardMaterial({
+      color: 0x4a7c59,
+      roughness: 0.8,
+      metalness: 0.2
+    });
+    const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // 樹木の生成
+    function createTree(x, z) {
+      const tree = new THREE.Group();
+
+      // 幹
+      const trunkGeometry = new THREE.CylinderGeometry(0.3, 0.4, 4, 8);
+      const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x4a2511 });
+      const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
+      trunk.castShadow = true;
+      trunk.receiveShadow = true;
+      trunk.position.y = 2;
+      tree.add(trunk);
+
+      // 葉
+      const foliageGeometry = new THREE.ConeGeometry(2, 4, 8);
+      const foliageMaterial = new THREE.MeshStandardMaterial({ color: 0x2d5016 });
+      const foliage = new THREE.Mesh(foliageGeometry, foliageMaterial);
+      foliage.castShadow = true;
+      foliage.position.y = 5;
+      tree.add(foliage);
+
+      const foliage2 = new THREE.Mesh(foliageGeometry, foliageMaterial);
+      foliage2.castShadow = true;
+      foliage2.position.y = 6.5;
+      foliage2.scale.set(0.7, 0.7, 0.7);
+      tree.add(foliage2);
+
+      tree.position.set(x, getGroundHeight(x, z), z);
+      return tree;
+    }
+
+    // 岩の生成
+    function createRock(x, z) {
+      const size = 0.5 + Math.random() * 1.5;
+      const geometry = new THREE.DodecahedronGeometry(size, 0);
+      const material = new THREE.MeshStandardMaterial({
+        color: 0x606060,
+        roughness: 0.9,
+        metalness: 0.1
+      });
+      const rock = new THREE.Mesh(geometry, material);
+      rock.castShadow = true;
+      rock.receiveShadow = true;
+      rock.position.set(x, getGroundHeight(x, z) + size / 2, z);
+      rock.rotation.set(
+        Math.random() * Math.PI,
+        Math.random() * Math.PI,
+        Math.random() * Math.PI
+      );
+      return rock;
+    }
+
+    // 建物の生成
+    function createBuilding(x, z) {
+      const building = new THREE.Group();
+
+      // 本体
+      const bodyGeometry = new THREE.BoxGeometry(6, 5, 6);
+      const bodyMaterial = new THREE.MeshStandardMaterial({
+        color: 0xd4a373,
+        roughness: 0.7
+      });
+      const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      body.position.y = 2.5;
+      building.add(body);
+
+      // 屋根
+      const roofGeometry = new THREE.ConeGeometry(4.5, 2, 4);
+      const roofMaterial = new THREE.MeshStandardMaterial({
+        color: 0x8b4513,
+        roughness: 0.8
+      });
+      const roof = new THREE.Mesh(roofGeometry, roofMaterial);
+      roof.castShadow = true;
+      roof.position.y = 5.5;
+      roof.rotation.y = Math.PI / 4;
+      building.add(roof);
+
+      building.position.set(x, getGroundHeight(x, z), z);
+      return building;
+    }
+
+    // 地面の高さを取得
+    function getGroundHeight(x, z) {
+      return Math.sin(x * 0.1) * Math.cos(z * 0.1) * 2 +
+        Math.sin(x * 0.05) * 1.5;
+    }
+
+    // ワールドオブジェクトの配置
+    const worldObjects = [];
+    const numTrees = 80;
+    const numRocks = 60;
+    const numBuildings = 5;
+
+    for (let i = 0; i < numTrees; i++) {
+      const x = (Math.random() - 0.5) * (config.worldSize - 20);
+      const z = (Math.random() - 0.5) * (config.worldSize - 20);
+      const tree = createTree(x, z);
+      scene.add(tree);
+      worldObjects.push({ mesh: tree, x, z, radius: 1.5 });
+    }
+
+    for (let i = 0; i < numRocks; i++) {
+      const x = (Math.random() - 0.5) * (config.worldSize - 20);
+      const z = (Math.random() - 0.5) * (config.worldSize - 20);
+      const rock = createRock(x, z);
+      scene.add(rock);
+      worldObjects.push({ mesh: rock, x, z, radius: 1 });
+    }
+
+    for (let i = 0; i < numBuildings; i++) {
+      const x = (Math.random() - 0.5) * (config.worldSize - 40);
+      const z = (Math.random() - 0.5) * (config.worldSize - 40);
+      const building = createBuilding(x, z);
+      scene.add(building);
+      worldObjects.push({ mesh: building, x, z, radius: 5 });
+    }
+
+    // ポインターロックコントロール
+    const controls = new PointerLockControls(camera, document.body);
+
+    document.body.addEventListener('click', () => {
+      if (!controls.isLocked) {
+        controls.lock();
+      }
+    });
+
+    controls.addEventListener('lock', () => {
+      document.getElementById('ui-overlay').style.opacity = '0.3';
+    });
+
+    controls.addEventListener('unlock', () => {
+      document.getElementById('ui-overlay').style.opacity = '1';
+    });
+
+    // キーボード入力
+    const keys = {
+      forward: false,
+      backward: false,
+      left: false,
+      right: false,
+      jump: false,
+      sprint: false
+    };
+
+    document.addEventListener('keydown', (e) => {
+      switch (e.code) {
+        case 'KeyW': keys.forward = true; break;
+        case 'KeyS': keys.backward = true; break;
+        case 'KeyA': keys.left = true; break;
+        case 'KeyD': keys.right = true; break;
+        case 'Space': keys.jump = true; break;
+        case 'ShiftLeft': keys.sprint = true; break;
+      }
+    });
+
+    document.addEventListener('keyup', (e) => {
+      switch (e.code) {
+        case 'KeyW': keys.forward = false; break;
+        case 'KeyS': keys.backward = false; break;
+        case 'KeyA': keys.left = false; break;
+        case 'KeyD': keys.right = false; break;
+        case 'Space': keys.jump = false; break;
+        case 'ShiftLeft': keys.sprint = false; break;
+      }
+    });
+
+    // プレイヤーの物理
+    const player = {
+      velocity: new THREE.Vector3(),
+      canJump: false
+    };
+
+    // コリジョン検出
+    function checkCollision(newPosition) {
+      for (const obj of worldObjects) {
+        const dx = newPosition.x - obj.x;
+        const dz = newPosition.z - obj.z;
+        const distance = Math.sqrt(dx * dx + dz * dz);
+
+        if (distance < obj.radius + 0.5) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // FPSカウンター
+    let lastTime = performance.now();
+    let frames = 0;
+    let fps = 0;
+
+    function updateFPS() {
+      frames++;
+      const currentTime = performance.now();
+      if (currentTime >= lastTime + 1000) {
+        fps = Math.round((frames * 1000) / (currentTime - lastTime));
+        document.getElementById('fps-counter').textContent = `FPS: ${fps}`;
+        frames = 0;
+        lastTime = currentTime;
+      }
+    }
+
+    // ゲームループ
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const delta = clock.getDelta();
+      updateFPS();
+
+      if (controls.isLocked) {
+        // 重力
+        player.velocity.y -= config.gravity * delta;
+
+        // 移動
+        const speed = keys.sprint ? config.playerSprintSpeed : config.playerSpeed;
+        const moveDirection = new THREE.Vector3();
+
+        if (keys.forward) moveDirection.z -= 1;
+        if (keys.backward) moveDirection.z += 1;
+        if (keys.left) moveDirection.x -= 1;
+        if (keys.right) moveDirection.x += 1;
+
+        moveDirection.normalize();
+
+        const forward = new THREE.Vector3();
+        camera.getWorldDirection(forward);
+        forward.y = 0;
+        forward.normalize();
+
+        const right = new THREE.Vector3();
+        right.crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+
+        const moveVector = new THREE.Vector3();
+        moveVector.addScaledVector(forward, -moveDirection.z);
+        moveVector.addScaledVector(right, moveDirection.x);
+        moveVector.multiplyScalar(speed * delta);
+
+        const newPosition = camera.position.clone();
+        newPosition.add(moveVector);
+
+        // コリジョンチェック
+        if (!checkCollision(newPosition)) {
+          camera.position.add(moveVector);
+        }
+
+        // ジャンプ
+        if (keys.jump && player.canJump) {
+          player.velocity.y = config.jumpStrength;
+          player.canJump = false;
+        }
+
+        // Y軸の移動
+        camera.position.y += player.velocity.y * delta;
+
+        // 地面との衝突
+        const groundY = getGroundHeight(camera.position.x, camera.position.z) + config.playerHeight;
+        if (camera.position.y <= groundY) {
+          camera.position.y = groundY;
+          player.velocity.y = 0;
+          player.canJump = true;
+        }
+
+        // ワールドの境界
+        const halfWorld = config.worldSize / 2 - 5;
+        camera.position.x = Math.max(-halfWorld, Math.min(halfWorld, camera.position.x));
+        camera.position.z = Math.max(-halfWorld, Math.min(halfWorld, camera.position.z));
+
+        // 位置情報の更新
+        document.getElementById('position-info').textContent =
+          `位置: (${Math.round(camera.position.x)}, ${Math.round(camera.position.y)}, ${Math.round(camera.position.z)})`;
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    // ウィンドウリサイズ
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // ローディング画面を非表示
+    setTimeout(() => {
+      document.getElementById('loading-screen').style.opacity = '0';
+      setTimeout(() => {
+        document.getElementById('loading-screen').style.display = 'none';
+      }, 500);
+    }, 1500);
+
+    // アニメーション開始
+    animate();
+  </script>
+</body>
+
+</html>
