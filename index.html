@@ -99,10 +99,10 @@
 
       getWireframe() {
         if (!this.collider) return null;
-        
+
         switch (this.collider.type) {
           case 'sphere': {
-            const radius = this.collider.radius + 0.5; // Margin included
+            const radius = this.collider.radius; // Visual should match exact collider radius
             const height = 10;
             const geo = new THREE.CylinderGeometry(radius, radius, height, 16);
             return new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0xff0000 }));
@@ -128,18 +128,18 @@
         this.camera = camera;
         this.velocity = new THREE.Vector3();
         this.canJump = false;
-        
+
         // Input State
         this.keys = { forward: false, backward: false, left: false, right: false, jump: false, sprint: false };
-        
+
         this.controls = new PointerLockControls(camera, domElement);
         this.setupInput(domElement);
 
-        // Player Indicator (Red Sphere) for Top View
-        const geometry = new THREE.SphereGeometry(2, 16, 16);
-        const material = new THREE.MeshBasicMaterial({ color: 0xff0000 });
-        this.indicator = new THREE.Mesh(geometry, material);
-        this.indicator.layers.set(1); // Layer 1 (Top View only)
+        // // Player Indicator (Red Sphere) for Top View
+        // const geometry = new THREE.SphereGeometry(2, 16, 16);
+        // const material = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+        // this.indicator = new THREE.Mesh(geometry, material);
+        // this.indicator.layers.set(1); // Layer 1 (Top View only)
       }
 
       setupInput(domElement) {
@@ -167,17 +167,17 @@
         document.addEventListener('keyup', onKeyUp);
 
         domElement.addEventListener('click', () => {
-             if (!this.controls.isLocked) this.controls.lock();
+          if (!this.controls.isLocked) this.controls.lock();
         });
-        
+
         this.controls.addEventListener('lock', () => document.getElementById('ui-overlay').style.opacity = '0.7');
         this.controls.addEventListener('unlock', () => document.getElementById('ui-overlay').style.opacity = '1');
       }
 
       update(delta, worldObjects) {
         // Sync Indicator
-        this.indicator.position.copy(this.camera.position);
-        this.indicator.position.y = 10; 
+        // this.indicator.position.copy(this.camera.position);
+        // this.indicator.position.y = 10;
 
         if (!this.controls.isLocked) return;
 
@@ -215,20 +215,23 @@
           currentMove.projectOnPlane(normal);
         }
 
+        // Depenetration (Push out if overlapping)
+        this.depenetrate(worldObjects);
+
         // Jump
         if (this.keys.jump && this.canJump) {
-            this.velocity.y = Config.jumpStrength;
-            this.canJump = false;
+          this.velocity.y = Config.jumpStrength;
+          this.canJump = false;
         }
 
         this.camera.position.y += this.velocity.y * delta;
-        
+
         // Ground Check
         const groundY = this.getGroundHeight(this.camera.position.x, this.camera.position.z) + Config.playerHeight;
         if (this.camera.position.y <= groundY) {
-            this.camera.position.y = groundY;
-            this.velocity.y = 0;
-            this.canJump = true;
+          this.camera.position.y = groundY;
+          this.velocity.y = 0;
+          this.canJump = true;
         }
 
         // World Bounds
@@ -238,31 +241,64 @@
 
         // UI Update
         document.getElementById('position-info').textContent =
-           `位置: (${Math.round(this.camera.position.x)}, ${Math.round(this.camera.position.y)}, ${Math.round(this.camera.position.z)})`;
+          `位置: (${Math.round(this.camera.position.x)}, ${Math.round(this.camera.position.y)}, ${Math.round(this.camera.position.z)})`;
       }
 
       checkCollision(newPos, worldObjects) {
-          for (const obj of worldObjects) {
-              if (!obj.collider) continue;
-              if (obj.collider.type === 'plane') {
-                  const toPlane = new THREE.Vector3().subVectors(newPos, obj.position);
-                  const dist = Math.abs(toPlane.dot(obj.collider.normal));
-                  if (dist < 0.5) {
-                      const projected = toPlane.clone().projectOnPlane(obj.collider.normal);
-                      if (Math.abs(projected.x) <= obj.collider.width / 2 && Math.abs(projected.y) <= obj.collider.height / 2) {
-                          return toPlane.dot(obj.collider.normal) > 0 ? obj.collider.normal.clone() : obj.collider.normal.clone().negate();
-                      }
-                  }
-              } else if (obj.collider.type === 'sphere') {
-                  const dx = newPos.x - obj.position.x;
-                  const dz = newPos.z - obj.position.z;
-                  const dist = Math.sqrt(dx*dx + dz*dz);
-                  if (dist < obj.collider.radius + 0.5) {
-                      return new THREE.Vector3(dx, 0, dz).normalize();
-                  }
+        for (const obj of worldObjects) {
+          if (!obj.collider) continue;
+          if (obj.collider.type === 'plane') {
+            const toPlane = new THREE.Vector3().subVectors(newPos, obj.position);
+            const dist = Math.abs(toPlane.dot(obj.collider.normal));
+            if (dist < this.collider.radius) { // Use player radius
+              const projected = toPlane.clone().projectOnPlane(obj.collider.normal);
+              if (Math.abs(projected.x) <= obj.collider.width / 2 && Math.abs(projected.y) <= obj.collider.height / 2) {
+                return toPlane.dot(obj.collider.normal) > 0 ? obj.collider.normal.clone() : obj.collider.normal.clone().negate();
               }
+            }
+          } else if (obj.collider.type === 'sphere') {
+            const dx = newPos.x - obj.position.x;
+            const dz = newPos.z - obj.position.z;
+            const dist = Math.sqrt(dx * dx + dz * dz);
+            const minDist = obj.collider.radius + this.collider.radius;
+            if (dist < minDist) {
+              return new THREE.Vector3(dx, 0, dz).normalize();
+            }
           }
-          return null;
+        }
+        return null;
+      }
+
+      depenetrate(worldObjects) {
+        const pos = this.camera.position;
+        for (const obj of worldObjects) {
+          if (!obj.collider) continue;
+          if (obj.collider.type === 'sphere') {
+            const dx = pos.x - obj.position.x;
+            const dz = pos.z - obj.position.z;
+            const dist = Math.sqrt(dx * dx + dz * dz);
+            const minDist = obj.collider.radius + this.collider.radius;
+            if (dist < minDist) {
+              const penetration = minDist - dist;
+              const normal = new THREE.Vector3(dx, 0, dz).normalize();
+              // Push out
+              pos.add(normal.multiplyScalar(penetration));
+            }
+          }
+          // Simple Plane depenetration (optional for this task but good practice)
+          else if (obj.collider.type === 'plane') {
+            const toPlane = new THREE.Vector3().subVectors(pos, obj.position);
+            const dist = Math.abs(toPlane.dot(obj.collider.normal));
+            if (dist < this.collider.radius) {
+              const projected = toPlane.clone().projectOnPlane(obj.collider.normal);
+              if (Math.abs(projected.x) <= obj.collider.width / 2 && Math.abs(projected.y) <= obj.collider.height / 2) {
+                const penetration = this.collider.radius - dist;
+                const normal = toPlane.dot(obj.collider.normal) > 0 ? obj.collider.normal.clone() : obj.collider.normal.clone().negate();
+                pos.add(normal.multiplyScalar(penetration));
+              }
+            }
+          }
+        }
       }
 
       getGroundHeight(x, z) {
@@ -289,7 +325,7 @@
         this.clock = new THREE.Clock();
         this.objects = [];
         this.player = new Player(this.camera, document.body);
-        this.scene.add(this.player.indicator);
+        // this.scene.add(this.player.indicator);
 
         this.setupTopCamera();
 
@@ -297,10 +333,10 @@
         this.debugGroup = new THREE.Group();
         this.debugGroup.visible = false;
         this.scene.add(this.debugGroup);
-        document.addEventListener('keydown', (e) => { if(e.code === 'F3') this.toggleDebug(); });
+        document.addEventListener('keydown', (e) => { if (e.code === 'F3') this.toggleDebug(); });
 
         window.addEventListener('resize', () => this.onResize());
-        
+
         // FPS Counter
         this.lastTime = performance.now();
         this.frames = 0;
@@ -310,8 +346,8 @@
         const frustumSize = 40;
         const aspect = window.innerWidth / window.innerHeight;
         this.topCamera = new THREE.OrthographicCamera(
-           frustumSize * aspect / -2, frustumSize * aspect / 2,
-           frustumSize / 2, frustumSize / -2, 1, 1000
+          frustumSize * aspect / -2, frustumSize * aspect / 2,
+          frustumSize / 2, frustumSize / -2, 1, 1000
         );
         this.topCamera.position.set(0, 50, 0);
         this.topCamera.lookAt(0, 0, 0);
@@ -323,13 +359,13 @@
         // Environment Lights/Sky
         const skyGeo = new THREE.SphereGeometry(50, 32, 32);
         const skyMat = new THREE.ShaderMaterial({
-            uniforms: {
-                topColor: { value: new THREE.Color(0x0077ff) },
-                bottomColor: { value: new THREE.Color(0xffffff) },
-                offset: { value: 33 },
-                exponent: { value: 0.6 }
-            },
-            vertexShader: `
+          uniforms: {
+            topColor: { value: new THREE.Color(0x0077ff) },
+            bottomColor: { value: new THREE.Color(0xffffff) },
+            offset: { value: 33 },
+            exponent: { value: 0.6 }
+          },
+          vertexShader: `
                 varying vec3 vWorldPosition;
                 void main() {
                     vec4 worldPosition = modelMatrix * vec4(position, 1.0);
@@ -337,7 +373,7 @@
                     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
                 }
             `,
-            fragmentShader: `
+          fragmentShader: `
                 uniform vec3 topColor;
                 uniform vec3 bottomColor;
                 uniform float offset;
@@ -348,7 +384,7 @@
                     gl_FragColor = vec4(mix(bottomColor, topColor, max(pow(max(h, 0.0), exponent), 0.0)), 1.0);
                 }
             `,
-            side: THREE.BackSide, depthWrite: false, depthTest: false
+          side: THREE.BackSide, depthWrite: false, depthTest: false
         });
         this.sky = new THREE.Mesh(skyGeo, skyMat);
         this.sky.renderOrder = -999;
@@ -380,7 +416,7 @@
         const grGeo = new THREE.PlaneGeometry(Config.worldSize, Config.worldSize, 50, 50);
         const vertices = grGeo.attributes.position.array;
         for (let i = 0; i < vertices.length; i += 3) {
-            vertices[i+2] = this.player.getGroundHeight(vertices[i], vertices[i+1]);
+          vertices[i + 2] = this.player.getGroundHeight(vertices[i], vertices[i + 1]);
         }
         grGeo.computeVertexNormals();
         const grMat = new THREE.MeshStandardMaterial({ color: 0x3a6b3f, roughness: 0.95 });
@@ -394,181 +430,199 @@
       }
 
       generateWorld() {
-          const createWall = () => {
-               const wGeo = new THREE.PlaneGeometry(30, 10);
-               const wMat = new THREE.MeshStandardMaterial({ color: 0x888888, side: THREE.DoubleSide });
-               const wall = new THREE.Mesh(wGeo, wMat);
-               wall.position.set(15, 5, 15);
-               wall.castShadow = true; wall.receiveShadow = true;
-               this.scene.add(wall);
-               this.objects.push(new StaticObject(wall, new PlaneCollider(30, 10, new THREE.Vector3(0,0,1))));
-          };
-          createWall();
+        const createWall = () => {
+          const wGeo = new THREE.PlaneGeometry(30, 10);
+          const wMat = new THREE.MeshStandardMaterial({ color: 0x888888, side: THREE.DoubleSide });
+          const wall = new THREE.Mesh(wGeo, wMat);
+          wall.position.set(15, 5, 15);
+          wall.castShadow = true; wall.receiveShadow = true;
+          this.scene.add(wall);
+          this.objects.push(new StaticObject(wall, new PlaneCollider(30, 10, new THREE.Vector3(0, 0, 1))));
+        };
+        createWall();
 
-          // Simple Tree/Rock logic adapted
-          const createTree = (x, z) => {
-              const g = new THREE.Group();
-              const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.4, 4, 8), new THREE.MeshStandardMaterial({ color: 0x4a2511 }));
-              trunk.position.y = 2; trunk.castShadow = true; trunk.receiveShadow = true; g.add(trunk);
-              const fol = new THREE.Mesh(new THREE.ConeGeometry(2, 4, 8), new THREE.MeshStandardMaterial({ color: 0x2d5016 }));
-              fol.position.y = 5; fol.castShadow = true; g.add(fol);
-              const fol2 = fol.clone(); fol2.position.y = 6.5; fol2.scale.set(0.7,0.7,0.7); g.add(fol2);
-              g.position.set(x, this.player.getGroundHeight(x, z), z);
-              return g;
-          };
-          for(let i=0; i<80; i++) {
-              const x=(Math.random()-0.5)*(Config.worldSize-20), z=(Math.random()-0.5)*(Config.worldSize-20);
-              const mesh = createTree(x, z);
-              this.scene.add(mesh);
-              this.objects.push(new StaticObject(mesh, new SphereCollider(1.5)));
-          }
+        // Simple Tree/Rock logic adapted
+        const createTree = (x, z) => {
+          const g = new THREE.Group();
+          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.4, 4, 8), new THREE.MeshStandardMaterial({ color: 0x4a2511 }));
+          trunk.position.y = 2; trunk.castShadow = true; trunk.receiveShadow = true; g.add(trunk);
+          const fol = new THREE.Mesh(new THREE.ConeGeometry(2, 4, 8), new THREE.MeshStandardMaterial({ color: 0x2d5016 }));
+          fol.position.y = 5; fol.castShadow = true; g.add(fol);
+          const fol2 = fol.clone(); fol2.position.y = 6.5; fol2.scale.set(0.7, 0.7, 0.7); g.add(fol2);
+          g.position.set(x, this.player.getGroundHeight(x, z), z);
+          return g;
+        };
+        for (let i = 0; i < 80; i++) {
+          const x = (Math.random() - 0.5) * (Config.worldSize - 20), z = (Math.random() - 0.5) * (Config.worldSize - 20);
+          const mesh = createTree(x, z);
+          this.scene.add(mesh);
+          this.objects.push(new StaticObject(mesh, new SphereCollider(1.5)));
+        }
 
-          // Rocks
-           const createRock = (x, z) => {
-               const size = 0.5+Math.random()*1.5;
-               const mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(size), new THREE.MeshStandardMaterial({color: 0x707070}));
-               mesh.castShadow=true; mesh.receiveShadow=true;
-               mesh.position.set(x, this.player.getGroundHeight(x,z)+size/2, z);
-               return {mesh, radius: 1};
-           }
-           for(let i=0; i<60; i++) {
-               const x=(Math.random()-0.5)*(Config.worldSize-20), z=(Math.random()-0.5)*(Config.worldSize-20);
-               const d = createRock(x, z);
-               this.scene.add(d.mesh);
-               this.objects.push(new StaticObject(d.mesh, new SphereCollider(d.radius)));
-           }
+        // Rocks
+        const createRock = (x, z) => {
+          const size = 0.5 + Math.random() * 1.5;
+          const mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(size), new THREE.MeshStandardMaterial({ color: 0x707070 }));
+          mesh.castShadow = true; mesh.receiveShadow = true;
+          mesh.position.set(x, this.player.getGroundHeight(x, z) + size / 2, z);
+          return { mesh, radius: 1 };
+        }
+        for (let i = 0; i < 60; i++) {
+          const x = (Math.random() - 0.5) * (Config.worldSize - 20), z = (Math.random() - 0.5) * (Config.worldSize - 20);
+          const d = createRock(x, z);
+          this.scene.add(d.mesh);
+          this.objects.push(new StaticObject(d.mesh, new SphereCollider(d.radius)));
+        }
 
-           // Buildings
-           const createBuilding = (x, z) => {
-                const g = new THREE.Group();
-                const b = new THREE.Mesh(new THREE.BoxGeometry(6,5,6), new THREE.MeshStandardMaterial({color: 0xd4a373}));
-                b.position.y=2.5; b.castShadow=true; b.receiveShadow=true; g.add(b);
-                const r = new THREE.Mesh(new THREE.ConeGeometry(4.5,2,4), new THREE.MeshStandardMaterial({color: 0x8b4513}));
-                r.position.y=5.5; r.rotation.y=Math.PI/4; r.castShadow=true; g.add(r);
-                g.position.set(x, this.player.getGroundHeight(x,z), z);
-                return g;
-           };
-           for(let i=0; i<5; i++) {
-               const x=(Math.random()-0.5)*(Config.worldSize-40), z=(Math.random()-0.5)*(Config.worldSize-40);
-               const m = createBuilding(x, z);
-               this.scene.add(m);
-               this.objects.push(new StaticObject(m, new SphereCollider(5)));
-           }
+        // Buildings
+        const createBuilding = (x, z) => {
+          const g = new THREE.Group();
+          const b = new THREE.Mesh(new THREE.BoxGeometry(6, 5, 6), new THREE.MeshStandardMaterial({ color: 0xd4a373 }));
+          b.position.y = 2.5; b.castShadow = true; b.receiveShadow = true; g.add(b);
+          const r = new THREE.Mesh(new THREE.ConeGeometry(4.5, 2, 4), new THREE.MeshStandardMaterial({ color: 0x8b4513 }));
+          r.position.y = 5.5; r.rotation.y = Math.PI / 4; r.castShadow = true; g.add(r);
+          g.position.set(x, this.player.getGroundHeight(x, z), z);
+          return g;
+        };
+        for (let i = 0; i < 5; i++) {
+          const x = (Math.random() - 0.5) * (Config.worldSize - 40), z = (Math.random() - 0.5) * (Config.worldSize - 40);
+          const m = createBuilding(x, z);
+          this.scene.add(m);
+          this.objects.push(new StaticObject(m, new SphereCollider(5)));
+        }
       }
 
       initGrass() {
-          const grassCount = 8000;
-          const dummy = new THREE.Object3D();
-          const geometry = new THREE.PlaneGeometry(0.2, 0.8, 1, 1);
-          const material = new THREE.MeshStandardMaterial({ color: 0x4a7c3f, side: THREE.DoubleSide, vertexColors: true });
-          const colors = [];
-          for(let i=0; i<grassCount; i++) { const v=0.7+Math.random()*0.3; colors.push(v,v,v); }
-          geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-          
-          this.grassMesh = new THREE.InstancedMesh(geometry, material, grassCount);
-          this.grassPositions = [];
-          for(let i=0; i<grassCount; i++) {
-              const item = { x: (Math.random()-0.5)*Config.worldSize, z: (Math.random()-0.5)*Config.worldSize, phase: Math.random()*Math.PI*2 };
-              item.y = this.player.getGroundHeight(item.x, item.z);
-              dummy.position.set(item.x, item.y, item.z);
-              dummy.rotation.set((Math.random()-0.5)*0.2, Math.random()*Math.PI*2, (Math.random()-0.5)*0.2);
-              const s = 0.7 + Math.random()*0.6;
-              dummy.scale.set(s,s,s);
-              dummy.updateMatrix();
-              this.grassMesh.setMatrixAt(i, dummy.matrix);
-              item.baseRotZ = dummy.rotation.z;
-              this.grassPositions.push(item);
-          }
-          this.scene.add(this.grassMesh);
+        const grassCount = 8000;
+        const dummy = new THREE.Object3D();
+        const geometry = new THREE.PlaneGeometry(0.2, 0.8, 1, 1);
+        const material = new THREE.MeshStandardMaterial({ color: 0x4a7c3f, side: THREE.DoubleSide, vertexColors: true });
+        const colors = [];
+        for (let i = 0; i < grassCount; i++) { const v = 0.7 + Math.random() * 0.3; colors.push(v, v, v); }
+        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+
+        this.grassMesh = new THREE.InstancedMesh(geometry, material, grassCount);
+        this.grassPositions = [];
+        for (let i = 0; i < grassCount; i++) {
+          const item = { x: (Math.random() - 0.5) * Config.worldSize, z: (Math.random() - 0.5) * Config.worldSize, phase: Math.random() * Math.PI * 2 };
+          item.y = this.player.getGroundHeight(item.x, item.z);
+          dummy.position.set(item.x, item.y, item.z);
+          dummy.rotation.set((Math.random() - 0.5) * 0.2, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.2);
+          const s = 0.7 + Math.random() * 0.6;
+          dummy.scale.set(s, s, s);
+          dummy.updateMatrix();
+          this.grassMesh.setMatrixAt(i, dummy.matrix);
+          item.baseRotZ = dummy.rotation.z;
+          this.grassPositions.push(item);
+        }
+        this.scene.add(this.grassMesh);
       }
 
       toggleDebug() {
-          this.debugGroup.visible = !this.debugGroup.visible;
-          if (this.debugGroup.visible && this.debugGroup.children.length === 0) {
-              this.objects.forEach(obj => {
-                  const wire = obj.getWireframe();
-                  if (wire) {
-                      wire.position.copy(obj.position);
-                      if (obj.collider.type === 'sphere') {
-                           const groundY = this.player.getGroundHeight(obj.position.x, obj.position.z);
-                           wire.position.y = groundY + 5; 
-                      }
-                      this.debugGroup.add(wire);
-                  }
-              });
+        this.debugGroup.visible = !this.debugGroup.visible;
+        if (this.debugGroup.visible && this.debugGroup.children.length === 0) {
+          // Player Debug
+          const playerWire = this.player.getWireframe();
+          if (playerWire) {
+            this.playerDebugMesh = playerWire;
+            this.debugGroup.add(playerWire);
           }
+
+          this.objects.forEach(obj => {
+            const wire = obj.getWireframe();
+            if (wire) {
+              wire.position.copy(obj.position);
+              if (obj.collider.type === 'sphere') {
+                const groundY = this.player.getGroundHeight(obj.position.x, obj.position.z);
+                wire.position.y = groundY + 5;
+              }
+              this.debugGroup.add(wire);
+            }
+          });
+        }
       }
 
       onResize() {
-          this.camera.aspect = window.innerWidth / window.innerHeight;
-          this.camera.updateProjectionMatrix();
-          this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.camera.aspect = window.innerWidth / window.innerHeight;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
       }
 
       updateFPS() {
-          this.frames++;
-          const t = performance.now();
-          if (t >= this.lastTime + 1000) {
-             const fps = Math.round((this.frames * 1000) / (t - this.lastTime));
-             document.getElementById('fps-counter').textContent = `FPS: ${fps}`;
-             this.frames = 0; this.lastTime = t;
-          }
+        this.frames++;
+        const t = performance.now();
+        if (t >= this.lastTime + 1000) {
+          const fps = Math.round((this.frames * 1000) / (t - this.lastTime));
+          document.getElementById('fps-counter').textContent = `FPS: ${fps}`;
+          this.frames = 0; this.lastTime = t;
+        }
       }
 
       animate() {
-          requestAnimationFrame(() => this.animate());
-          const delta = this.clock.getDelta();
-          const time = this.clock.getElapsedTime();
-          this.updateFPS();
+        requestAnimationFrame(() => this.animate());
+        const delta = this.clock.getDelta();
+        const time = this.clock.getElapsedTime();
+        this.updateFPS();
 
-          this.sky.position.copy(this.camera.position);
-          this.sun.position.copy(this.camera.position).add(this.sunRelativePos);
+        this.sky.position.copy(this.camera.position);
+        this.sun.position.copy(this.camera.position).add(this.sunRelativePos);
 
-          const dummy = new THREE.Object3D();
-          for(let i=0; i<this.grassPositions.length; i++) {
-              const p = this.grassPositions[i];
-              this.grassMesh.getMatrixAt(i, dummy.matrix);
-              dummy.matrix.decompose(dummy.position, dummy.quaternion, dummy.scale);
-              dummy.rotation.z = p.baseRotZ + Math.sin(time*2 + p.phase)*0.03;
-              dummy.updateMatrix();
-              this.grassMesh.setMatrixAt(i, dummy.matrix);
-          }
-          this.grassMesh.instanceMatrix.needsUpdate = true;
+        const dummy = new THREE.Object3D();
+        for (let i = 0; i < this.grassPositions.length; i++) {
+          const p = this.grassPositions[i];
+          this.grassMesh.getMatrixAt(i, dummy.matrix);
+          dummy.matrix.decompose(dummy.position, dummy.quaternion, dummy.scale);
+          dummy.rotation.z = p.baseRotZ + Math.sin(time * 2 + p.phase) * 0.03;
+          dummy.updateMatrix();
+          this.grassMesh.setMatrixAt(i, dummy.matrix);
+        }
+        this.grassMesh.instanceMatrix.needsUpdate = true;
 
-          this.player.update(delta, this.objects);
+        this.player.update(delta, this.objects);
 
-          // Render
-          this.renderer.setScissorTest(true);
-          this.renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
-          this.renderer.setScissor(0, 0, window.innerWidth, window.innerHeight);
-          this.renderer.render(this.scene, this.camera);
+        // Sync Player Debug Mesh
+        if (this.debugGroup.visible && this.playerDebugMesh) {
+          this.playerDebugMesh.position.copy(this.player.camera.position);
+          // Player height offset if needed? Player collider is radius 0.5 sphere implicitly but represented as Cylinder.
+          // Let's center it or align. 
+          // Player camera is at playerHeight(1.8). Collider logic usually around feet or center.
+          // OOP collider is Sphere(0.5). Let's put wireframe at camera position for now or slightly lower?
+          // "Implicit collider" logic wasn't fully detailed in checks, assumed Point vs Objects.
+          // Let's settle on placing it at camera pos for now.
+        }
 
-          const mapSize = Math.min(window.innerWidth, window.innerHeight) * 0.3;
-          const mapMargin = 20;
-          this.renderer.setViewport(window.innerWidth - mapSize - mapMargin, mapMargin, mapSize, mapSize);
-          this.renderer.setScissor(window.innerWidth - mapSize - mapMargin, mapMargin, mapSize, mapSize);
-          
-          this.topCamera.position.set(this.camera.position.x, 50, this.camera.position.z);
-          this.topCamera.lookAt(this.camera.position.x, 0, this.camera.position.z);
-          
-          const frustumSize = 40;
-          this.topCamera.left = -frustumSize/2; this.topCamera.right = frustumSize/2;
-          this.topCamera.top = frustumSize/2; this.topCamera.bottom = -frustumSize/2;
-          this.topCamera.updateProjectionMatrix();
+        // Render
+        this.renderer.setScissorTest(true);
+        this.renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+        this.renderer.setScissor(0, 0, window.innerWidth, window.innerHeight);
+        this.renderer.render(this.scene, this.camera);
 
-          this.renderer.render(this.scene, this.topCamera);
-          this.renderer.setScissorTest(false);
+        const mapSize = Math.min(window.innerWidth, window.innerHeight) * 0.3;
+        const mapMargin = 20;
+        this.renderer.setViewport(window.innerWidth - mapSize - mapMargin, mapMargin, mapSize, mapSize);
+        this.renderer.setScissor(window.innerWidth - mapSize - mapMargin, mapMargin, mapSize, mapSize);
+
+        this.topCamera.position.set(this.camera.position.x, 50, this.camera.position.z);
+        this.topCamera.lookAt(this.camera.position.x, 0, this.camera.position.z);
+
+        const frustumSize = 40;
+        this.topCamera.left = -frustumSize / 2; this.topCamera.right = frustumSize / 2;
+        this.topCamera.top = frustumSize / 2; this.topCamera.bottom = -frustumSize / 2;
+        this.topCamera.updateProjectionMatrix();
+
+        this.renderer.render(this.scene, this.topCamera);
+        this.renderer.setScissorTest(false);
       }
     }
 
     const game = new Game();
     game.init();
     game.animate();
-    
+
     // Hide loading
     setTimeout(() => {
-        document.getElementById('loading-screen').style.opacity = '0';
-        setTimeout(() => document.getElementById('loading-screen').style.display = 'none', 500);
+      document.getElementById('loading-screen').style.opacity = '0';
+      setTimeout(() => document.getElementById('loading-screen').style.display = 'none', 500);
     }, 1500);
   </script>
 </body>
