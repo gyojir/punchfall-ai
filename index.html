@@ -205,15 +205,7 @@
 
         // Collision Resolution
         let currentMove = moveVector.clone();
-        for (let i = 0; i < 3; i++) {
-          const attemptedPos = this.camera.position.clone().add(currentMove);
-          const normal = this.checkCollision(attemptedPos, worldObjects);
-          if (!normal) {
-            this.camera.position.add(currentMove);
-            break;
-          }
-          currentMove.projectOnPlane(normal);
-        }
+        this.camera.position.add(currentMove);
 
         // Depenetration (Push out if overlapping)
         this.depenetrate(worldObjects);
