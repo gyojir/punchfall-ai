@@ -563,70 +563,99 @@
       }
 
       generateWorld() {
-        const createWall = () => {
-          const wGeo = new THREE.PlaneGeometry(30, 10);
+        const createWall = (width, height, pos) => {
+          const wGeo = new THREE.PlaneGeometry(width, height);
           const wMat = new THREE.MeshStandardMaterial({ color: 0x888888, side: THREE.DoubleSide });
           const wall = new THREE.Mesh(wGeo, wMat);
-          wall.position.set(15, 5, 15);
+          wall.position.copy(pos);
           wall.castShadow = true; wall.receiveShadow = true;
           this.scene.add(wall);
-          this.objects.push(new StaticObject(wall, new PlaneCollider(30, 10, new THREE.Vector3(0, 0, 1))));
+          return wall;
         };
-        createWall();
+        const wallW = 30, wallH = 10;
+        const wallPos = new THREE.Vector3(15, 5, 15);
+        const wallMesh = createWall(wallW, wallH, wallPos);
+        this.objects.push(new StaticObject(wallMesh, new PlaneCollider(wallW, wallH, new THREE.Vector3(0, 0, 1))));
 
         // Trees
-        const createTree = (x, z) => {
+        const createTree = (x, z, trunkH) => { // trunkH passed in
+          const trunkRTop = 0.3;
+          const trunkRBot = 0.4;
+          const folR = 2;
+          const folH = 4;
+
           const g = new THREE.Group();
-          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.4, 4, 8), new THREE.MeshStandardMaterial({ color: 0x4a2511 }));
-          trunk.position.y = 2; trunk.castShadow = true; trunk.receiveShadow = true; g.add(trunk);
-          const fol = new THREE.Mesh(new THREE.ConeGeometry(2, 4, 8), new THREE.MeshStandardMaterial({ color: 0x2d5016 }));
-          fol.position.y = 5; fol.castShadow = true; g.add(fol);
-          const fol2 = fol.clone(); fol2.position.y = 6.5; fol2.scale.set(0.7, 0.7, 0.7); g.add(fol2);
+          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(trunkRTop, trunkRBot, trunkH, 8), new THREE.MeshStandardMaterial({ color: 0x4a2511 }));
+          trunk.position.y = trunkH / 2; trunk.castShadow = true; trunk.receiveShadow = true; g.add(trunk);
+
+          const fol = new THREE.Mesh(new THREE.ConeGeometry(folR, folH, 8), new THREE.MeshStandardMaterial({ color: 0x2d5016 }));
+          fol.position.y = trunkH + 1; // 4 + 1 = 5
+          fol.castShadow = true; g.add(fol);
+
+          const fol2 = fol.clone();
+          fol2.position.y = trunkH + 2.5; // 4 + 2.5 = 6.5
+          fol2.scale.set(0.7, 0.7, 0.7); g.add(fol2);
+
           g.position.set(x, this.player.getGroundHeight(x, z), z);
           return g;
         };
+
+        const treeTrunkH = 4;
+        const treeColRadius = 0.5;
+
         for (let i = 0; i < 80; i++) {
           const x = (Math.random() - 0.5) * (Config.worldSize - 20), z = (Math.random() - 0.5) * (Config.worldSize - 20);
-          const mesh = createTree(x, z);
+          const mesh = createTree(x, z, treeTrunkH);
           this.scene.add(mesh);
-          // Trunk is approx radius 0.4, height 4. Center is at y=2 local.
-          const collider = new CapsuleCollider(0.5, 4);
-          collider.offset.set(0, 2, 0);
+
+          const collider = new CapsuleCollider(treeColRadius, treeTrunkH);
+          collider.offset.set(0, treeTrunkH / 2, 0); // Center of trunk (height 4) is at 2
           this.objects.push(new StaticObject(mesh, collider));
         }
 
         // Rocks
-        const createRock = (x, z) => {
-          const size = 0.5 + Math.random() * 1.5;
+        const createRock = (x, z, size) => {
           const mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(size), new THREE.MeshStandardMaterial({ color: 0x707070 }));
           mesh.castShadow = true; mesh.receiveShadow = true;
           mesh.position.set(x, this.player.getGroundHeight(x, z) + size / 2, z);
-          return { mesh, radius: size };
+          return mesh;
         }
         for (let i = 0; i < 60; i++) {
           const x = (Math.random() - 0.5) * (Config.worldSize - 20), z = (Math.random() - 0.5) * (Config.worldSize - 20);
-          const d = createRock(x, z);
-          this.scene.add(d.mesh);
-          this.objects.push(new StaticObject(d.mesh, new SphereCollider(d.radius)));
+          const size = 0.5 + Math.random() * 1.5;
+          const mesh = createRock(x, z, size);
+          this.scene.add(mesh);
+          this.objects.push(new StaticObject(mesh, new SphereCollider(size)));
         }
 
         // Buildings
-        const createBuilding = (x, z) => {
+        const createBuilding = (x, z, width, height, depth) => {
+          const roofRadius = 4.5;
+          const roofHeight = 2;
+
           const g = new THREE.Group();
-          const b = new THREE.Mesh(new THREE.BoxGeometry(6, 5, 6), new THREE.MeshStandardMaterial({ color: 0xd4a373 }));
-          b.position.y = 2.5; b.castShadow = true; b.receiveShadow = true; g.add(b);
-          const r = new THREE.Mesh(new THREE.ConeGeometry(4.5, 2, 4), new THREE.MeshStandardMaterial({ color: 0x8b4513 }));
-          r.position.y = 5.5; r.rotation.y = Math.PI / 4; r.castShadow = true; g.add(r);
+          const b = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), new THREE.MeshStandardMaterial({ color: 0xd4a373 }));
+          b.position.y = height / 2;
+          b.castShadow = true; b.receiveShadow = true; g.add(b);
+
+          const r = new THREE.Mesh(new THREE.ConeGeometry(roofRadius, roofHeight, 4), new THREE.MeshStandardMaterial({ color: 0x8b4513 }));
+          r.position.y = height + roofHeight / 2 - 0.5; // 5 + 1 - 0.5 = 5.5
+          r.rotation.y = Math.PI / 4; r.castShadow = true; g.add(r);
+
           g.position.set(x, this.player.getGroundHeight(x, z), z);
           return g;
         };
+
+        const bWidth = 6;
+        const bHeight = 5;
+        const bDepth = 6;
         for (let i = 0; i < 5; i++) {
           const x = (Math.random() - 0.5) * (Config.worldSize - 40), z = (Math.random() - 0.5) * (Config.worldSize - 40);
-          const m = createBuilding(x, z);
+          const m = createBuilding(x, z, bWidth, bHeight, bDepth);
           this.scene.add(m);
-          // Box 6x5x6. Center at y=2.5
-          const collider = new BoxCollider(new THREE.Vector3(6, 5, 6));
-          collider.offset.set(0, 2.5, 0);
+
+          const collider = new BoxCollider(new THREE.Vector3(bWidth, bHeight, bDepth));
+          collider.offset.set(0, bHeight / 2, 0);
           this.objects.push(new StaticObject(m, collider));
         }
       }
