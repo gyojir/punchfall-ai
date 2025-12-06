@@ -64,12 +64,54 @@
       renderDistance: 150
     };
 
+    // --- Math Helpers ---
+    function closestPointOnSegment(point, start, end) {
+      const ba = new THREE.Vector3().subVectors(end, start);
+      const t = Math.max(0, Math.min(1, new THREE.Vector3().subVectors(point, start).dot(ba) / ba.lengthSq()));
+      return new THREE.Vector3().addVectors(start, ba.multiplyScalar(t));
+    }
+
+    function closestPointsSegmentSegment(p1, q1, p2, q2) {
+      const d1 = new THREE.Vector3().subVectors(q1, p1);
+      const d2 = new THREE.Vector3().subVectors(q2, p2);
+      const r = new THREE.Vector3().subVectors(p1, p2);
+      const a = d1.dot(d1), e = d2.dot(d2), f = d2.dot(r);
+
+      let s, t;
+      if (a <= 1e-6 && e <= 1e-6) { s = t = 0.0; }
+      else if (a <= 1e-6) { s = 0.0; t = Math.min(Math.max(f / e, 0.0), 1.0); }
+      else {
+        const c = d1.dot(r);
+        if (e <= 1e-6) { t = 0.0; s = Math.min(Math.max(-c / a, 0.0), 1.0); }
+        else {
+          const b = d1.dot(d2);
+          const denom = a * e - b * b;
+          if (denom !== 0.0) { s = Math.min(Math.max((b * f - c * e) / denom, 0.0), 1.0); }
+          else { s = 0.0; }
+          t = (b * s + f) / e;
+          if (t < 0.0) { t = 0.0; s = Math.min(Math.max(-c / a, 0.0), 1.0); }
+          else if (t > 1.0) { t = 1.0; s = Math.min(Math.max((b - c) / a, 0.0), 1.0); }
+        }
+      }
+      return {
+        c1: new THREE.Vector3().addVectors(p1, d1.multiplyScalar(s)),
+        c2: new THREE.Vector3().addVectors(p2, d2.multiplyScalar(t))
+      };
+    }
+
+    function isPointInBox(point, boxCenter, boxSize) {
+      return Math.abs(point.x - boxCenter.x) <= boxSize.x / 2 &&
+        Math.abs(point.y - boxCenter.y) <= boxSize.y / 2 &&
+        Math.abs(point.z - boxCenter.z) <= boxSize.z / 2;
+    }
+
     // --- Classes ---
 
     // Base Collider Class
     class Collider {
       constructor(type) {
         this.type = type;
+        this.offset = new THREE.Vector3(0, 0, 0);
       }
     }
 
@@ -77,6 +119,21 @@
       constructor(radius) {
         super('sphere');
         this.radius = radius;
+      }
+    }
+
+    class BoxCollider extends Collider {
+      constructor(size) {
+        super('box');
+        this.size = size; // Vector3
+      }
+    }
+
+    class CapsuleCollider extends Collider {
+      constructor(radius, height) {
+        super('capsule');
+        this.radius = radius;
+        this.height = height; // Total height (tip to tip)
       }
     }
 
@@ -102,10 +159,33 @@
 
         switch (this.collider.type) {
           case 'sphere': {
-            const radius = this.collider.radius; // Visual should match exact collider radius
-            const height = 10;
-            const geo = new THREE.CylinderGeometry(radius, radius, height, 16);
-            return new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0xff0000 }));
+            const radius = this.collider.radius;
+            const geo = new THREE.SphereGeometry(radius, 8, 8);
+            if (this.collider.offset) {
+              const off = this.collider.offset;
+              geo.translate(off.x, off.y, off.z);
+            }
+            return new THREE.LineSegments(new THREE.WireframeGeometry(geo), new THREE.LineBasicMaterial({ color: 0xff0000 }));
+          }
+          case 'box': {
+            const size = this.collider.size;
+            const geo = new THREE.BoxGeometry(size.x, size.y, size.z);
+            if (this.collider.offset) {
+              const off = this.collider.offset;
+              geo.translate(off.x, off.y, off.z);
+            }
+            const wire = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0xffff00 }));
+            return wire;
+          }
+          case 'capsule': {
+            const radius = this.collider.radius;
+            const height = this.collider.height;
+            const capGeo = new THREE.CapsuleGeometry(radius, height - 2 * radius, 4, 8);
+            if (this.collider.offset) {
+              const off = this.collider.offset;
+              capGeo.translate(off.x, off.y, off.z);
+            }
+            return new THREE.LineSegments(new THREE.WireframeGeometry(capGeo), new THREE.LineBasicMaterial({ color: 0x00ff00 }));
           }
           case 'plane': {
             const geo = new THREE.PlaneGeometry(this.collider.width, this.collider.height);
@@ -124,9 +204,11 @@
 
     class Player extends WorldObject {
       constructor(camera, domElement) {
-        super(null, new SphereCollider(0.5)); // Implicit collider for player
+        // Player is a Capsule: Radius 0.5, Height 1.8.
+        super(null, new CapsuleCollider(0.5, 1.8));
         this.camera = camera;
         this.velocity = new THREE.Vector3();
+        this.onGround = false;
         this.canJump = false;
 
         // Input State
@@ -134,12 +216,6 @@
 
         this.controls = new PointerLockControls(camera, domElement);
         this.setupInput(domElement);
-
-        // // Player Indicator (Red Sphere) for Top View
-        // const geometry = new THREE.SphereGeometry(2, 16, 16);
-        // const material = new THREE.MeshBasicMaterial({ color: 0xff0000 });
-        // this.indicator = new THREE.Mesh(geometry, material);
-        // this.indicator.layers.set(1); // Layer 1 (Top View only)
       }
 
       setupInput(domElement) {
@@ -175,10 +251,6 @@
       }
 
       update(delta, worldObjects) {
-        // Sync Indicator
-        // this.indicator.position.copy(this.camera.position);
-        // this.indicator.position.y = 10;
-
         if (!this.controls.isLocked) return;
 
         // Physics
@@ -203,27 +275,38 @@
         moveVector.addScaledVector(right, moveDirection.x);
         moveVector.multiplyScalar(speed * delta);
 
-        // Collision Resolution
-        let currentMove = moveVector.clone();
-        this.camera.position.add(currentMove);
+        // Apply movement
+        this.camera.position.add(moveVector);
 
-        // Depenetration (Push out if overlapping)
+        // Prepare for depenetration
+        this.onGround = false;
+
+        // Depenetrate from objects
         this.depenetrate(worldObjects);
+
+        // Apply Gravity / Vertical Movement
+        this.camera.position.y += this.velocity.y * delta;
+
+        // Depenetrate again to handle potential new collisions after vertical move
+        this.depenetrate(worldObjects);
+
+        // Ground Check (Terrain)
+        const terrainHeight = this.getGroundHeight(this.camera.position.x, this.camera.position.z);
+        if (this.camera.position.y < terrainHeight + Config.playerHeight) {
+          this.camera.position.y = terrainHeight + Config.playerHeight;
+          this.velocity.y = 0;
+          this.onGround = true;
+        }
+
+        if (this.onGround) {
+          this.canJump = true;
+        }
 
         // Jump
         if (this.keys.jump && this.canJump) {
           this.velocity.y = Config.jumpStrength;
           this.canJump = false;
-        }
-
-        this.camera.position.y += this.velocity.y * delta;
-
-        // Ground Check
-        const groundY = this.getGroundHeight(this.camera.position.x, this.camera.position.z) + Config.playerHeight;
-        if (this.camera.position.y <= groundY) {
-          this.camera.position.y = groundY;
-          this.velocity.y = 0;
-          this.canJump = true;
+          this.onGround = false;
         }
 
         // World Bounds
@@ -236,59 +319,122 @@
           `位置: (${Math.round(this.camera.position.x)}, ${Math.round(this.camera.position.y)}, ${Math.round(this.camera.position.z)})`;
       }
 
-      checkCollision(newPos, worldObjects) {
-        for (const obj of worldObjects) {
-          if (!obj.collider) continue;
-          if (obj.collider.type === 'plane') {
-            const toPlane = new THREE.Vector3().subVectors(newPos, obj.position);
-            const dist = Math.abs(toPlane.dot(obj.collider.normal));
-            if (dist < this.collider.radius) { // Use player radius
-              const projected = toPlane.clone().projectOnPlane(obj.collider.normal);
-              if (Math.abs(projected.x) <= obj.collider.width / 2 && Math.abs(projected.y) <= obj.collider.height / 2) {
-                return toPlane.dot(obj.collider.normal) > 0 ? obj.collider.normal.clone() : obj.collider.normal.clone().negate();
-              }
-            }
-          } else if (obj.collider.type === 'sphere') {
-            const dx = newPos.x - obj.position.x;
-            const dz = newPos.z - obj.position.z;
-            const dist = Math.sqrt(dx * dx + dz * dz);
-            const minDist = obj.collider.radius + this.collider.radius;
-            if (dist < minDist) {
-              return new THREE.Vector3(dx, 0, dz).normalize();
-            }
-          }
-        }
-        return null;
-      }
-
       depenetrate(worldObjects) {
-        const pos = this.camera.position;
+        const playerPos = this.camera.position;
+        const capRadius = this.collider.radius;
+        const capHeight = this.collider.height;
+        const capCenter = new THREE.Vector3(playerPos.x, playerPos.y - capHeight / 2, playerPos.z);
+
+        const halfSeg = capHeight / 2 - capRadius;
+        const start = new THREE.Vector3(capCenter.x, capCenter.y - halfSeg, capCenter.z);
+        const end = new THREE.Vector3(capCenter.x, capCenter.y + halfSeg, capCenter.z);
+
         for (const obj of worldObjects) {
           if (!obj.collider) continue;
+
+          let penetration = 0;
+          let normal = new THREE.Vector3();
+
+          const objPos = obj.position.clone();
+          if (obj.collider.offset) objPos.add(obj.collider.offset);
+
           if (obj.collider.type === 'sphere') {
-            const dx = pos.x - obj.position.x;
-            const dz = pos.z - obj.position.z;
-            const dist = Math.sqrt(dx * dx + dz * dz);
-            const minDist = obj.collider.radius + this.collider.radius;
-            if (dist < minDist) {
-              const penetration = minDist - dist;
-              const normal = new THREE.Vector3(dx, 0, dz).normalize();
-              // Push out
-              pos.add(normal.multiplyScalar(penetration));
+            const sphereCenter = objPos;
+            const closestOnCap = closestPointOnSegment(sphereCenter, start, end);
+            const distSq = closestOnCap.distanceToSquared(sphereCenter);
+            const minDist = capRadius + obj.collider.radius;
+
+            if (distSq < minDist * minDist) {
+              const dist = Math.sqrt(distSq);
+              penetration = minDist - dist;
+              normal.copy(closestOnCap).sub(sphereCenter).normalize();
+              if (dist === 0) normal.set(0, 1, 0);
             }
-          }
-          // Simple Plane depenetration (optional for this task but good practice)
-          else if (obj.collider.type === 'plane') {
-            const toPlane = new THREE.Vector3().subVectors(pos, obj.position);
-            const dist = Math.abs(toPlane.dot(obj.collider.normal));
-            if (dist < this.collider.radius) {
-              const projected = toPlane.clone().projectOnPlane(obj.collider.normal);
-              if (Math.abs(projected.x) <= obj.collider.width / 2 && Math.abs(projected.y) <= obj.collider.height / 2) {
-                const penetration = this.collider.radius - dist;
-                const normal = toPlane.dot(obj.collider.normal) > 0 ? obj.collider.normal.clone() : obj.collider.normal.clone().negate();
-                pos.add(normal.multiplyScalar(penetration));
+          } else if (obj.collider.type === 'box') {
+            const boxCenter = objPos;
+            const halfSize = obj.collider.size.clone().multiplyScalar(0.5);
+            const min = new THREE.Vector3().subVectors(boxCenter, halfSize);
+            const max = new THREE.Vector3().addVectors(boxCenter, halfSize);
+
+            const closestOnBox = new THREE.Vector3(
+              Math.max(min.x, Math.min(max.x, capCenter.x)),
+              Math.max(min.y, Math.min(max.y, capCenter.y)),
+              Math.max(min.z, Math.min(max.z, capCenter.z))
+            );
+
+            const closestOnCap = closestPointOnSegment(closestOnBox, start, end);
+
+            const distSq = closestOnCap.distanceToSquared(closestOnBox);
+            if (distSq < capRadius * capRadius) {
+              const dist = Math.sqrt(distSq);
+              penetration = capRadius - dist;
+              normal.subVectors(closestOnCap, closestOnBox).normalize();
+              if (dist === 0) {
+                normal.set(0, 1, 0);
               }
             }
+          } else if (obj.collider.type === 'plane') {
+            const planeCenter = objPos;
+            const width = obj.collider.width;
+            const height = obj.collider.height;
+            const normalPlane = obj.collider.normal;
+
+            const dStart = normalPlane.dot(new THREE.Vector3().subVectors(start, planeCenter));
+            const dEnd = normalPlane.dot(new THREE.Vector3().subVectors(end, planeCenter));
+
+            if (dStart > capRadius && dEnd > capRadius) continue;
+            if (dStart < -capRadius && dEnd < -capRadius) continue;
+
+            let deepPointOnSeg = start;
+            let deepDist = dStart;
+            if (Math.abs(dEnd) < Math.abs(dStart)) {
+              deepPointOnSeg = end;
+              deepDist = dEnd;
+            }
+
+            const projected = deepPointOnSeg.clone().sub(normalPlane.clone().multiplyScalar(deepDist));
+            const localPos = projected.clone().sub(planeCenter);
+
+            if (Math.abs(localPos.x) <= width / 2 && Math.abs(localPos.y) <= height / 2) {
+              if (Math.abs(deepDist) < capRadius) {
+                penetration = capRadius - Math.abs(deepDist);
+                const sign = deepDist >= 0 ? 1 : -1;
+                normal.copy(normalPlane).multiplyScalar(sign);
+              }
+            }
+          } else if (obj.collider.type === 'capsule') {
+            const otherHeight = obj.collider.height;
+            const otherRadius = obj.collider.radius;
+            const otherHalf = otherHeight / 2 - otherRadius;
+            const otherStart = new THREE.Vector3(objPos.x, objPos.y - otherHalf, objPos.z);
+            const otherEnd = new THREE.Vector3(objPos.x, objPos.y + otherHalf, objPos.z);
+
+            const { c1, c2 } = closestPointsSegmentSegment(start, end, otherStart, otherEnd);
+            const distSq = c1.distanceToSquared(c2);
+            const minDist = capRadius + otherRadius;
+            if (distSq < minDist * minDist) {
+              const dist = Math.sqrt(distSq);
+              penetration = minDist - dist;
+              normal.subVectors(c1, c2).normalize();
+            }
+          }
+
+          if (penetration > 0) {
+            this.camera.position.add(normal.multiplyScalar(penetration));
+            const velDot = this.velocity.dot(normal);
+            if (velDot < 0) {
+              this.velocity.sub(normal.multiplyScalar(velDot));
+            }
+            if (normal.y > 0.5) {
+              this.onGround = true;
+              this.canJump = true;
+              this.velocity.y = Math.max(0, this.velocity.y);
+            }
+            // Update capsule
+            const newPos = this.camera.position;
+            capCenter.set(newPos.x, newPos.y - capHeight / 2, newPos.z);
+            start.set(capCenter.x, capCenter.y - halfSeg, capCenter.z);
+            end.set(capCenter.x, capCenter.y + halfSeg, capCenter.z);
           }
         }
       }
@@ -298,7 +444,6 @@
       }
     }
 
-    // Main Game Class
     class Game {
       constructor() {
         this.scene = new THREE.Scene();
@@ -317,11 +462,9 @@
         this.clock = new THREE.Clock();
         this.objects = [];
         this.player = new Player(this.camera, document.body);
-        // this.scene.add(this.player.indicator);
 
         this.setupTopCamera();
 
-        // Debug
         this.debugGroup = new THREE.Group();
         this.debugGroup.visible = false;
         this.scene.add(this.debugGroup);
@@ -329,7 +472,6 @@
 
         window.addEventListener('resize', () => this.onResize());
 
-        // FPS Counter
         this.lastTime = performance.now();
         this.frames = 0;
       }
@@ -348,7 +490,6 @@
       }
 
       init() {
-        // Environment Lights/Sky
         const skyGeo = new THREE.SphereGeometry(50, 32, 32);
         const skyMat = new THREE.ShaderMaterial({
           uniforms: {
@@ -433,7 +574,7 @@
         };
         createWall();
 
-        // Simple Tree/Rock logic adapted
+        // Trees
         const createTree = (x, z) => {
           const g = new THREE.Group();
           const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.4, 4, 8), new THREE.MeshStandardMaterial({ color: 0x4a2511 }));
@@ -448,7 +589,10 @@
           const x = (Math.random() - 0.5) * (Config.worldSize - 20), z = (Math.random() - 0.5) * (Config.worldSize - 20);
           const mesh = createTree(x, z);
           this.scene.add(mesh);
-          this.objects.push(new StaticObject(mesh, new SphereCollider(1.5)));
+          // Trunk is approx radius 0.4, height 4. Center is at y=2 local.
+          const collider = new CapsuleCollider(0.5, 4);
+          collider.offset.set(0, 2, 0);
+          this.objects.push(new StaticObject(mesh, collider));
         }
 
         // Rocks
@@ -457,7 +601,7 @@
           const mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(size), new THREE.MeshStandardMaterial({ color: 0x707070 }));
           mesh.castShadow = true; mesh.receiveShadow = true;
           mesh.position.set(x, this.player.getGroundHeight(x, z) + size / 2, z);
-          return { mesh, radius: 1 };
+          return { mesh, radius: size };
         }
         for (let i = 0; i < 60; i++) {
           const x = (Math.random() - 0.5) * (Config.worldSize - 20), z = (Math.random() - 0.5) * (Config.worldSize - 20);
@@ -480,7 +624,10 @@
           const x = (Math.random() - 0.5) * (Config.worldSize - 40), z = (Math.random() - 0.5) * (Config.worldSize - 40);
           const m = createBuilding(x, z);
           this.scene.add(m);
-          this.objects.push(new StaticObject(m, new SphereCollider(5)));
+          // Box 6x5x6. Center at y=2.5
+          const collider = new BoxCollider(new THREE.Vector3(6, 5, 6));
+          collider.offset.set(0, 2.5, 0);
+          this.objects.push(new StaticObject(m, collider));
         }
       }
 
@@ -524,10 +671,6 @@
             const wire = obj.getWireframe();
             if (wire) {
               wire.position.copy(obj.position);
-              if (obj.collider.type === 'sphere') {
-                const groundY = this.player.getGroundHeight(obj.position.x, obj.position.z);
-                wire.position.y = groundY + 5;
-              }
               this.debugGroup.add(wire);
             }
           });
@@ -575,12 +718,6 @@
         // Sync Player Debug Mesh
         if (this.debugGroup.visible && this.playerDebugMesh) {
           this.playerDebugMesh.position.copy(this.player.camera.position);
-          // Player height offset if needed? Player collider is radius 0.5 sphere implicitly but represented as Cylinder.
-          // Let's center it or align. 
-          // Player camera is at playerHeight(1.8). Collider logic usually around feet or center.
-          // OOP collider is Sphere(0.5). Let's put wireframe at camera position for now or slightly lower?
-          // "Implicit collider" logic wasn't fully detailed in checks, assumed Point vs Objects.
-          // Let's settle on placing it at camera pos for now.
         }
 
         // Render
