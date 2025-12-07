@@ -603,6 +603,9 @@
         const treeTrunkH = 4;
         const treeColRadius = 0.5;
 
+
+
+
         for (let i = 0; i < 80; i++) {
           const x = (Math.random() - 0.5) * (Config.worldSize - 20), z = (Math.random() - 0.5) * (Config.worldSize - 20);
           const mesh = createTree(x, z, treeTrunkH);
@@ -661,28 +664,147 @@
       }
 
       initGrass() {
-        const grassCount = 8000;
+        const grassCount = 500000;
         const dummy = new THREE.Object3D();
-        const geometry = new THREE.PlaneGeometry(0.2, 0.8, 1, 1);
-        const material = new THREE.MeshStandardMaterial({ color: 0x4a7c3f, side: THREE.DoubleSide, vertexColors: true });
-        const colors = [];
-        for (let i = 0; i < grassCount; i++) { const v = 0.7 + Math.random() * 0.3; colors.push(v, v, v); }
-        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+
+        // Build Clump Geometry
+        const createGrassClumpGeometry = (count, radius) => {
+          const positions = [];
+          const phases = [];
+
+          for (let i = 0; i < count; i++) {
+            // Random offset within radius
+            const r = Math.sqrt(Math.random()) * radius;
+            const theta = Math.random() * Math.PI * 2;
+            const ox = Math.cos(theta) * r;
+            const oz = Math.sin(theta) * r;
+
+            // Random rotation for blade itself
+            const rot = Math.random() * Math.PI * 2;
+            const cos = Math.cos(rot);
+            const sin = Math.sin(rot);
+
+            const phase = Math.random();
+
+            // Vertices
+            const x0 = -0.05 * cos - 0 * sin + ox;
+            const z0 = -0.05 * sin + 0 * cos + oz;
+            const x1 = 0.05 * cos - 0 * sin + ox;
+            const z1 = 0.05 * sin + 0 * cos + oz;
+            const x2 = 0 * cos - 0 * sin + ox;
+            const z2 = 0 * sin + 0 * cos + oz;
+
+            // Tip lean
+            const leanX = (Math.random() - 0.5) * 0.2;
+            const leanZ = (Math.random() - 0.5) * 0.2;
+
+            positions.push(x0, 0, z0);
+            positions.push(x1, 0, z1);
+            positions.push(x2 + leanX, 0.6 + (Math.random() * 0.2), z2 + leanZ);
+
+            phases.push(phase, phase, phase);
+          }
+
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+          geo.setAttribute('bladePhase', new THREE.Float32BufferAttribute(phases, 1));
+          geo.computeVertexNormals();
+          return geo;
+        };
+
+        const geometry = createGrassClumpGeometry(7, 0.5);
+
+        // Material (DoubleSide for visibility from all angles)
+        const material = new THREE.MeshStandardMaterial({
+          color: 0x4a7c3f,
+          side: THREE.DoubleSide
+        });
+
+        material.onBeforeCompile = (shader) => {
+          shader.uniforms.time = { value: 0 };
+          material.userData.shader = shader;
+
+          shader.vertexShader = `
+                uniform float time;
+                attribute float bladePhase;
+                
+                // Simple Hash Function
+                float hash(vec2 p) {
+                    p = fract(p * vec2(123.34, 456.21));
+                    p += dot(p, p + 45.32);
+                    return fract(p.x * p.y);
+                }
+            ` + shader.vertexShader;
+
+          shader.vertexShader = shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            `
+                #include <begin_vertex>
+                
+                vec4 instancePos = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+                
+                // --- LOD Logic ---
+                float dist = distance(cameraPosition, instancePos.xyz);
+                float minDist = 20.0;
+                float maxDist = 120.0;
+                
+                float density = clamp(1.0 - (dist - minDist) / (maxDist - minDist), 0.05, 1.0);
+                float h = hash(instancePos.xz);
+                
+                if (h > density) {
+                    transformed = vec3(0.0, 0.0, 0.0); 
+                } else {
+                    float scale = clamp(1.0 / density, 1.0, 10.0);
+                    transformed.x *= scale;
+                    transformed.z *= scale; 
+                }
+                
+                // --- Sway Logic ---
+                float swT = time + bladePhase * 2.0;
+                float sway = sin(swT * 1.5 + instancePos.x * 0.5 + instancePos.z * 0.5) * 0.1;
+                sway += sin(swT * 3.0 + instancePos.x * 2.0 + instancePos.z * 1.5) * 0.05;
+                
+                float heightFactor = position.y / 0.6;
+                heightFactor = pow(heightFactor, 2.0);
+                
+                transformed.x += sway * heightFactor;
+                transformed.z += sway * 0.5 * heightFactor;
+                `
+          );
+        };
+        this.grassMaterial = material;
 
         this.grassMesh = new THREE.InstancedMesh(geometry, material, grassCount);
-        this.grassPositions = [];
+        this.grassMesh.castShadow = false;
+        this.grassMesh.receiveShadow = true;
+
         for (let i = 0; i < grassCount; i++) {
-          const item = { x: (Math.random() - 0.5) * Config.worldSize, z: (Math.random() - 0.5) * Config.worldSize, phase: Math.random() * Math.PI * 2 };
-          item.y = this.player.getGroundHeight(item.x, item.z);
-          dummy.position.set(item.x, item.y, item.z);
-          dummy.rotation.set((Math.random() - 0.5) * 0.2, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.2);
-          const s = 0.7 + Math.random() * 0.6;
+          const x = (Math.random() - 0.5) * Config.worldSize;
+          const z = (Math.random() - 0.5) * Config.worldSize;
+          const y = this.player.getGroundHeight(x, z);
+
+          dummy.position.set(x, y, z);
+          // Random rotation around Y
+          dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
+
+          // Random scale
+          const s = 0.5 + Math.random() * 0.5; // Slightly smaller/varied
           dummy.scale.set(s, s, s);
+
           dummy.updateMatrix();
           this.grassMesh.setMatrixAt(i, dummy.matrix);
-          item.baseRotZ = dummy.rotation.z;
-          this.grassPositions.push(item);
+
+          // Color Variation
+          const c = new THREE.Color(0xFabf4b);
+          c.offsetHSL(0, 0, (Math.random() - 0.5) * 0.1);
+          this.grassMesh.setColorAt(i, c);
         }
+
+
+
+
+        this.grassMesh.instanceMatrix.needsUpdate = true;
+        this.grassMesh.instanceColor.needsUpdate = true;
         this.scene.add(this.grassMesh);
       }
 
@@ -731,16 +853,9 @@
         this.sky.position.copy(this.camera.position);
         this.sun.position.copy(this.camera.position).add(this.sunRelativePos);
 
-        const dummy = new THREE.Object3D();
-        for (let i = 0; i < this.grassPositions.length; i++) {
-          const p = this.grassPositions[i];
-          this.grassMesh.getMatrixAt(i, dummy.matrix);
-          dummy.matrix.decompose(dummy.position, dummy.quaternion, dummy.scale);
-          dummy.rotation.z = p.baseRotZ + Math.sin(time * 2 + p.phase) * 0.03;
-          dummy.updateMatrix();
-          this.grassMesh.setMatrixAt(i, dummy.matrix);
+        if (this.grassMaterial && this.grassMaterial.userData.shader) {
+          this.grassMaterial.userData.shader.uniforms.time.value = time;
         }
-        this.grassMesh.instanceMatrix.needsUpdate = true;
 
         this.player.update(delta, this.objects);
 
