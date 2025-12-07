@@ -51,7 +51,9 @@
 
   <script type="module">
     import * as THREE from 'three';
+
     import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+    import { Sky } from 'three/addons/objects/Sky.js';
 
     // --- Configuration ---
     const Config = {
@@ -490,55 +492,21 @@
       }
 
       init() {
-        const skyGeo = new THREE.SphereGeometry(50, 32, 32);
-        const skyMat = new THREE.ShaderMaterial({
-          uniforms: {
-            topColor: { value: new THREE.Color(0x0077ff) },
-            bottomColor: { value: new THREE.Color(0xffffff) },
-            offset: { value: 33 },
-            exponent: { value: 0.6 }
-          },
-          vertexShader: `
-                varying vec3 vWorldPosition;
-                void main() {
-                    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-                    vWorldPosition = worldPosition.xyz;
-                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-                }
-            `,
-          fragmentShader: `
-                uniform vec3 topColor;
-                uniform vec3 bottomColor;
-                uniform float offset;
-                uniform float exponent;
-                varying vec3 vWorldPosition;
-                void main() {
-                    float h = normalize(vWorldPosition + offset).y;
-                    gl_FragColor = vec4(mix(bottomColor, topColor, max(pow(max(h, 0.0), exponent), 0.0)), 1.0);
-                }
-            `,
-          side: THREE.BackSide, depthWrite: false, depthTest: false
-        });
-        this.sky = new THREE.Mesh(skyGeo, skyMat);
-        this.sky.renderOrder = -999;
-        this.scene.add(this.sky);
+        // REMOVED OLD SKY AND SUN MESH
+        // createSky... handled by initSky
+        // createSun... handled by initSky logic
+        // Keeping environment map for reflections only until fully dynamic
 
-        const sunGeo = new THREE.SphereGeometry(4, 32, 32);
-        const sunMat = new THREE.MeshBasicMaterial({ color: 0xffffee, fog: false, depthWrite: false, depthTest: false });
-        this.sun = new THREE.Mesh(sunGeo, sunMat);
-        this.sunRelativePos = new THREE.Vector3(50, 80, 50).normalize().multiplyScalar(45);
-        this.sun.renderOrder = -998;
-        this.scene.add(this.sun);
 
-        const amLight = new THREE.AmbientLight(0xffffff, 0.4);
-        this.scene.add(amLight);
-        const dirLight = new THREE.DirectionalLight(0xfff5e6, 1.2);
-        dirLight.position.set(50, 100, 50);
-        dirLight.castShadow = true;
-        dirLight.shadow.camera.left = -100; dirLight.shadow.camera.right = 100;
-        dirLight.shadow.camera.top = 100; dirLight.shadow.camera.bottom = -100;
-        dirLight.shadow.mapSize.width = 2048; dirLight.shadow.mapSize.height = 2048;
-        this.scene.add(dirLight);
+        this.amLight = new THREE.AmbientLight(0xffffff, 0.4);
+        this.scene.add(this.amLight);
+        this.dirLight = new THREE.DirectionalLight(0xfff5e6, 1.2);
+        this.dirLight.position.set(50, 100, 50);
+        this.dirLight.castShadow = true;
+        this.dirLight.shadow.camera.left = -100; this.dirLight.shadow.camera.right = 100;
+        this.dirLight.shadow.camera.top = 100; this.dirLight.shadow.camera.bottom = -100;
+        this.dirLight.shadow.mapSize.width = 2048; this.dirLight.shadow.mapSize.height = 2048;
+        this.scene.add(this.dirLight);
 
         const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
         pmremGenerator.compileEquirectangularShader();
@@ -558,8 +526,243 @@
         ground.receiveShadow = true;
         this.scene.add(ground);
 
+        this.scene.add(ground);
+
         this.generateWorld();
         this.initGrass();
+
+        // New Atmosphere
+        this.initSky();
+        this.initClouds();
+        this.initStars();
+      }
+
+      initSky() {
+        this.sky = new Sky();
+        this.sky.scale.setScalar(450000); // Reduced to fit within camera frustum
+        this.sky.renderOrder = -200; // Render first (behind everything)
+        // The Sky shader ignores depth by default
+        this.scene.add(this.sky);
+
+        this.sunPosition = new THREE.Vector3();
+
+        const effectController = {
+          turbidity: 20,        // Lower = clearer sky (was 10)
+          rayleigh: 0.558,         // Lower = less scattering, bluer sky (was 3)
+          mieCoefficient: 0.009,
+          mieDirectionalG: 0.9999998,
+          elevation: 2,
+          azimuth: 180
+        };
+
+        // Lower exposure to prevent white-out
+        // this.renderer.toneMappingExposure = 0.9;
+
+        const uniforms = this.sky.material.uniforms;
+        uniforms['turbidity'].value = effectController.turbidity;
+        uniforms['rayleigh'].value = effectController.rayleigh;
+        uniforms['mieCoefficient'].value = effectController.mieCoefficient;
+        uniforms['mieDirectionalG'].value = effectController.mieDirectionalG;
+
+        this.refreshSun = (time) => {
+          // Day/Night Cycle
+          // time moves sun. 
+          // Elevation: oscillate between -20 and 90.
+          const speed = 0.1;
+          const phi = time * speed;
+          const theta = Math.PI * (0.5 - 0.5); // Fixed azimuth center? 
+
+          // Just use simple circular orbit
+          const r = 400000;
+          const y = Math.sin(phi) * r;
+          const x = Math.cos(phi) * r;
+
+          this.sunPosition.set(x, y, 0);
+
+          this.sky.material.uniforms['sunPosition'].value.copy(this.sunPosition);
+
+          // Update Directional Light
+          // We find the 'dirLight' from init or store it.
+          // Let's assume this.dirLight, we need to create/find it.
+          if (this.dirLight) {
+            this.dirLight.position.copy(this.sunPosition).normalize().multiplyScalar(100);
+            // Dim light at night
+            const intensity = Math.max(0, Math.sin(phi));
+            this.dirLight.intensity = intensity * 1.5;
+            // Shadows off at night?
+            this.dirLight.castShadow = intensity > 0.1;
+          }
+
+          // Ambient Adjustment
+          if (this.amLight) {
+            const ambInt = Math.max(0.05, Math.sin(phi) * 0.4);
+            this.amLight.intensity = ambInt;
+          }
+        };
+      }
+
+      initStars() {
+        const starGeo = new THREE.BufferGeometry();
+        const starCount = 5000;
+        const pos = [];
+        for (let i = 0; i < starCount; i++) {
+          // Stars on a sphere at distance 140 (just inside far plane)
+          const r = 140;
+          const theta = Math.random() * Math.PI * 2;
+          const phi = Math.acos(2 * Math.random() - 1);
+          const x = r * Math.sin(phi) * Math.cos(theta);
+          const y = r * Math.sin(phi) * Math.sin(theta);
+          const z = r * Math.cos(phi);
+          pos.push(x, y, z);
+        }
+        starGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+
+        this.starMat = new THREE.PointsMaterial({
+          color: 0xffffff,
+          size: 2,
+          transparent: true,
+          opacity: 1,
+          sizeAttenuation: false,
+          fog: false
+        });
+
+        this.stars = new THREE.Points(starGeo, this.starMat);
+        this.stars.renderOrder = -100;
+        this.scene.add(this.stars);
+      }
+
+      initClouds() {
+        // Cloud Dome - smaller to fit within camera frustum
+        const geo = new THREE.SphereGeometry(130, 64, 32, 0, Math.PI * 2, 0, Math.PI * 0.5);
+        geo.scale(-1, 1, 1); // Inside view
+
+        const vertexShader = `
+            varying vec2 vUv;
+            varying vec3 vWorldPosition;
+            varying vec3 vPosition;
+            void main() {
+                vUv = uv;
+                vPosition = position;
+                vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+                vWorldPosition = worldPosition.xyz;
+                gl_Position = projectionMatrix * viewMatrix * worldPosition;
+            }
+        `;
+
+        const fragmentShader = `
+            uniform float time;
+            uniform vec3 sunDirection;
+            varying vec2 vUv;
+            varying vec3 vWorldPosition;
+            varying vec3 vPosition;
+            
+            // Improved Noise
+            float hash(vec2 p) {
+                vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+                p3 += dot(p3, p3.yzx + 33.33);
+                return fract((p3.x + p3.y) * p3.z);
+            }
+            
+            float noise(vec2 p) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                f = f * f * (3.0 - 2.0 * f);
+                
+                float a = hash(i);
+                float b = hash(i + vec2(1.0, 0.0));
+                float c = hash(i + vec2(0.0, 1.0));
+                float d = hash(i + vec2(1.0, 1.0));
+                
+                return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+            }
+            
+            float fbm(vec2 p, int octaves) {
+                float v = 0.0;
+                float a = 0.5;
+                vec2 shift = vec2(100.0);
+                mat2 rot = mat2(cos(0.5), sin(0.5), -sin(0.5), cos(0.5));
+                for (int i = 0; i < 8; ++i) {
+                    if (i >= octaves) break;
+                    v += a * noise(p);
+                    p = rot * p * 2.0 + shift;
+                    a *= 0.5;
+                }
+                return v;
+            }
+            
+            void main() {
+                // Use world position instead of UV to avoid seam
+                vec3 dir = normalize(vWorldPosition);
+                // Project onto a plane for 2D noise sampling
+                vec2 cloudUv = dir.xz / (dir.y + 0.001) * 0.1;
+                
+                // Multi-scale cloud layers
+                vec2 uv1 = cloudUv * 8.0 + vec2(time * 0.02, time * 0.01);
+                vec2 uv2 = cloudUv * 16.0 + vec2(time * 0.03, -time * 0.015);
+                vec2 uv3 = cloudUv * 32.0 + vec2(-time * 0.01, time * 0.02);
+                
+                // Large fluffy clouds
+                float n1 = fbm(uv1, 6);
+                // Medium detail
+                float n2 = fbm(uv2, 4) * 0.5;
+                // Small wisps
+                float n3 = fbm(uv3, 3) * 0.25;
+                
+                float n = n1 + n2 * 0.3 + n3 * 0.1;
+                
+                // Cloud coverage - use world direction for variation
+                float coverage = 0.45 + sin(dir.x * 3.14159 * 2.0) * 0.05 + cos(dir.z * 3.14159 * 2.0) * 0.05;
+                float c = smoothstep(coverage, coverage + 0.3, n);
+                
+                if(c < 0.01) discard;
+                
+                // Sun-based lighting
+                vec3 sunDir = normalize(sunDirection);
+                float sunInfluence = max(0.0, dot(normalize(vWorldPosition), sunDir));
+                
+                // Base cloud color
+                vec3 cloudWhite = vec3(1.0, 1.0, 1.0);
+                vec3 cloudShadow = vec3(0.6, 0.65, 0.75);
+                
+                // Sunset/sunrise coloring
+                float sunHeight = sunDir.y;
+                vec3 sunsetColor = vec3(1.0, 0.6, 0.3);
+                vec3 dayColor = vec3(1.0, 1.0, 1.0);
+                vec3 lightColor = mix(sunsetColor, dayColor, clamp(sunHeight * 2.0, 0.0, 1.0));
+                
+                // Self-shadowing approximation
+                float shadow = 1.0 - fbm(uv1 + vec2(0.1, 0.1), 3) * 0.4;
+                
+                // Height-based shading
+                float heightFactor = normalize(vPosition).y;
+                vec3 cloudColor = mix(cloudShadow, cloudWhite * lightColor, heightFactor * shadow);
+                
+                // Sun rim lighting
+                cloudColor += sunInfluence * lightColor * 0.3 * c;
+                
+                // Night darkening
+                float nightFactor = clamp(-sunHeight * 2.0, 0.0, 0.8);
+                cloudColor = mix(cloudColor, vec3(0.15, 0.15, 0.2), nightFactor);
+                
+                gl_FragColor = vec4(cloudColor, c * 0.85);
+            }
+        `;
+
+        const mat = new THREE.ShaderMaterial({
+          uniforms: {
+            time: { value: 0 },
+            sunDirection: { value: new THREE.Vector3(0, 1, 0) }
+          },
+          vertexShader,
+          fragmentShader,
+          side: THREE.FrontSide,
+          transparent: true,
+          depthWrite: false
+        });
+
+        this.clouds = new THREE.Mesh(geo, mat);
+        this.clouds.renderOrder = 0;
+        this.scene.add(this.clouds);
       }
 
       generateWorld() {
@@ -850,8 +1053,38 @@
         const time = this.clock.getElapsedTime();
         this.updateFPS();
 
-        this.sky.position.copy(this.camera.position);
-        this.sun.position.copy(this.camera.position).add(this.sunRelativePos);
+        // Update Sun/Sky
+        if (this.refreshSun) this.refreshSun(time);
+
+        // Update Clouds
+        if (this.clouds && this.sunPosition) {
+          this.clouds.material.uniforms.time.value = time;
+          this.clouds.material.uniforms.sunDirection.value.copy(this.sunPosition).normalize();
+          this.clouds.position.copy(this.camera.position); // Follow player centered
+        }
+
+        // Update Sky position to follow camera
+        if (this.sky) {
+          this.sky.position.copy(this.camera.position);
+        }
+
+        // Update Stars position to follow camera
+        if (this.stars) {
+          this.stars.position.copy(this.camera.position);
+        }
+
+        // Update Stars Opacity
+        if (this.starMat && this.sunPosition) {
+          // Visible when sun is below horizon
+          // sunPosition.y ranges from -400000 to +400000
+          // Normalize to get a value between -1 and 1
+          const sunHeight = this.sunPosition.y / 400000;
+          let starOp = 0;
+          if (sunHeight < 0) {
+            starOp = Math.min(1, -sunHeight * 2); // Fade in as sun goes below horizon
+          }
+          this.starMat.opacity = starOp;
+        }
 
         if (this.grassMaterial && this.grassMaterial.userData.shader) {
           this.grassMaterial.userData.shader.uniforms.time.value = time;
