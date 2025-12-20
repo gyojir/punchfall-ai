@@ -214,7 +214,7 @@
         this.canJump = false;
 
         // Input State
-        this.keys = { forward: false, backward: false, left: false, right: false, jump: false, sprint: false };
+        this.keys = { forward: false, backward: false, left: false, right: false, jump: false, sprint: false, punch: false };
 
         this.controls = new PointerLockControls(camera, domElement);
         this.setupInput(domElement);
@@ -246,6 +246,12 @@
 
         domElement.addEventListener('click', () => {
           if (!this.controls.isLocked) this.controls.lock();
+        });
+
+        domElement.addEventListener('mousedown', (e) => {
+          if (this.controls.isLocked && e.button === 0) {
+            this.keys.punch = true;
+          }
         });
 
         this.controls.addEventListener('lock', () => document.getElementById('ui-overlay').style.opacity = '0.7');
@@ -465,6 +471,11 @@
         this.clock = new THREE.Clock();
         this.objects = [];
         this.player = new Player(this.camera, document.body);
+
+        // Punch state
+        this.isPunching = false;
+        this.punchTime = 0;
+        this.punchDuration = 0.4; // seconds
 
         this.setupTopCamera();
 
@@ -1201,6 +1212,45 @@
 
         this.player.update(delta, this.objects);
 
+        // Punch animation logic
+        if (this.player.keys.punch && !this.isPunching) {
+          this.isPunching = true;
+          this.punchTime = 0;
+          this.player.keys.punch = false;
+        }
+
+        let punchZOffset = 0;
+        let punchXOffset = 0;
+        let punchYOffset = 0;
+        let punchRotY = 0;
+        let punchRotZ = 0;
+        let punchCurlAlpha = 0;
+
+        if (this.isPunching) {
+          this.punchTime += delta;
+          if (this.punchTime > this.punchDuration) {
+            this.isPunching = false;
+            this.punchTime = 0;
+          } else {
+            const p = this.punchTime / this.punchDuration;
+            // Quick extension (0.0 to 0.3), slow retraction (0.3 to 1.0)
+            const stage = p < 0.3 ? p / 0.3 : 1.0 - (p - 0.3) / 0.7;
+            const ease = stage * (2 - stage); // Simple ease out
+
+            punchZOffset = -0.4 * ease;
+            // Arc motion: outward then inward swing
+            punchXOffset = -0.1 * Math.sin(p * Math.PI);
+            // Slight vertical lift
+            punchYOffset = 0.05 * Math.sin(p * Math.PI);
+
+            // Rotation: Swing inward and twist fist
+            punchRotY = -0.4 * ease;
+            punchRotZ = 0.8 * ease; // Fist twist
+
+            punchCurlAlpha = ease; // Full clench at peak
+          }
+        }
+
         // Hand bobbing animation
         if (this.rightHand && this.leftHand) {
           const isMoving = this.player.keys.forward || this.player.keys.backward ||
@@ -1213,33 +1263,52 @@
             const bobY = Math.sin(this.handBobPhase) * 0.02;
             const bobX = Math.cos(this.handBobPhase * 0.5) * 0.01;
 
-            this.rightHand.position.y = this.handBaseY + bobY;
-            this.rightHand.position.x = 0.2 + bobX;
+            this.rightHand.position.y = this.handBaseY + bobY + punchYOffset;
+            this.rightHand.position.x = 0.2 + bobX + punchXOffset;
+            this.rightHand.position.z = -0.35 + punchZOffset;
+
+            this.rightHand.rotation.set(0.4, 0.3 + punchRotY, Math.PI - 1.2 + punchRotZ);
 
             this.leftHand.position.y = this.handBaseY - bobY; // Opposite phase
             this.leftHand.position.x = -0.2 - bobX;
           } else {
             // Subtle idle sway
             const idleSway = Math.sin(time * 1.5) * 0.005;
-            this.rightHand.position.y = this.handBaseY + idleSway;
+            this.rightHand.position.y = this.handBaseY + idleSway + punchYOffset;
             this.leftHand.position.y = this.handBaseY + idleSway;
-            this.rightHand.position.x = 0.2;
+            this.rightHand.position.x = 0.2 + punchXOffset;
+            this.rightHand.position.z = -0.35 + punchZOffset;
+
+            this.rightHand.rotation.set(0.4, 0.3 + punchRotY, Math.PI - 1.2 + punchRotZ);
+
             this.leftHand.position.x = -0.2;
           }
 
-          // Subtle finger curl animation
-          const fingerCurl = Math.sin(time * 2) * 0.15; // Small curl amount
+          // Finger curl animation
+          // Normal curl: small idle sway. Punch curl: forceful clench.
+          const idleCurl = Math.sin(time * 2) * 0.15;
+          const fistCurl = Math.PI / 2.2; // Angle for a fist
+
           [this.rightHand, this.leftHand].forEach(hand => {
+            const isRight = (hand === this.rightHand);
+            const fingerCurl = isRight ?
+              THREE.MathUtils.lerp(idleCurl, fistCurl, punchCurlAlpha) :
+              idleCurl;
+
             if (hand.fingers) {
               hand.fingers.forEach((finger, i) => {
-                // Each finger curls slightly, with slight offset
-                finger.rotation.x = finger.userData.baseRotX + fingerCurl + i * 0.02;
+                finger.rotation.x = (finger.userData.baseRotX || 0) + fingerCurl + i * 0.02;
               });
             }
             // Thumb animation using quaternions
             if (hand.thumb) {
               const curlQuat = new THREE.Quaternion();
-              curlQuat.setFromAxisAngle(new THREE.Vector3(1, 0, 0), fingerCurl * 0.7);
+              // Thumb curls slightly differently for a fist
+              const finalThumbCurl = isRight ?
+                THREE.MathUtils.lerp(fingerCurl * 0.7, fistCurl * 0.8, punchCurlAlpha) :
+                fingerCurl * 0.7;
+
+              curlQuat.setFromAxisAngle(new THREE.Vector3(1, 0, 0), finalThumbCurl);
               hand.thumb.quaternion.copy(hand.thumb.userData.baseQuaternion).multiply(curlQuat);
             }
           });
