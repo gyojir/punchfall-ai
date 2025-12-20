@@ -453,6 +453,7 @@
 
         this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, Config.renderDistance);
         this.camera.position.set(0, Config.playerHeight, 0);
+        this.scene.add(this.camera); // Add camera to scene so children (hands) render
 
         this.renderer = new THREE.WebGLRenderer({ antialias: true });
         this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -520,7 +521,7 @@
           vertices[i + 2] = this.player.getGroundHeight(vertices[i], vertices[i + 1]);
         }
         grGeo.computeVertexNormals();
-        const grMat = new THREE.MeshStandardMaterial({ color: 0x3a6b3f, roughness: 0.95 });
+        const grMat = new THREE.MeshStandardMaterial({ color: 0x3a5b3f, roughness: 0.95 });
         const ground = new THREE.Mesh(grGeo, grMat);
         ground.rotation.x = -Math.PI / 2;
         ground.receiveShadow = true;
@@ -535,6 +536,114 @@
         this.initSky();
         this.initClouds();
         this.initStars();
+
+        // Player Hands
+        this.initHands();
+      }
+
+      initHands() {
+        const skinColor = 0xefcaab;
+        const debugBlue = 0x4488ff;
+
+        // Helper function to create a hand - avoid duplicate code
+        const createHand = (isLeft, color) => {
+          const mat = new THREE.MeshStandardMaterial({ color: color, roughness: 0.8 });
+          // Debug materials: palm side = red, back of hand = blue
+          const palmSideMat = new THREE.MeshStandardMaterial({ color: 0xff0000, roughness: 0.8 });
+          const backSideMat = new THREE.MeshStandardMaterial({ color: 0x0044ff, roughness: 0.8 });
+          const hand = new THREE.Group();
+          const mirror = isLeft ? -1 : 1;
+
+          // Palm - BoxGeometry with 6 materials: [+X, -X, +Y (top), -Y (bottom), +Z, -Z]
+          // +Y = palm side (red), -Y = back of hand (blue)
+          const palmGeo = new THREE.BoxGeometry(0.08, 0.02, 0.1);
+          const palmMaterials = [mat, mat, palmSideMat, backSideMat, mat, mat];
+          const palm = new THREE.Mesh(palmGeo, palmMaterials);
+          hand.add(palm);
+
+          // Fingers (4) - using pivot groups for proper base rotation
+          const fingerPositions = [
+            { x: -0.025, len: 0.06 },
+            { x: -0.008, len: 0.055 },
+            { x: 0.009, len: 0.055 },
+            { x: 0.026, len: 0.05 }
+          ];
+
+          hand.fingers = []; // Store pivot groups for animation
+
+          fingerPositions.forEach((pos) => {
+            // Create pivot group at finger base
+            const pivot = new THREE.Group();
+            pivot.position.set(pos.x * mirror, 0.02, -0.05);
+            pivot.userData.baseRotX = 0;
+
+            // Create finger mesh, offset so base is at pivot origin
+            const finger = new THREE.Mesh(
+              new THREE.CapsuleGeometry(0.008, pos.len, 4, 8),
+              mat
+            );
+            // Offset finger so its base (bottom of capsule) is at pivot origin
+            finger.position.set(0, 0, -pos.len / 2 - 0.008);
+
+            pivot.add(finger);
+            hand.add(pivot);
+            hand.fingers.push(pivot);
+          });
+
+          // Thumb - using pivot group for proper base rotation
+          const thumbLen = 0.04;
+          const thumbPivot = new THREE.Group();
+          thumbPivot.position.set(0.04 * mirror, 0.01, 0.02);
+
+          // Initial orientation using direction vectors
+          // Define target direction: slightly outward (X), forward (Z), and angled for comfort (Y)
+          // mirror handles left/right hand symmetry
+          const targetDir = new THREE.Vector3(0.6 * mirror, 0.4, 0.2).normalize();
+          const localUp = new THREE.Vector3(0, 1, 0); // Capsule's local up axis
+
+          const baseQuat = new THREE.Quaternion().setFromUnitVectors(localUp, targetDir);
+
+          // Add secondary rotation to face the palm correctly
+          const palmAlign = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.5 * mirror);
+          baseQuat.premultiply(palmAlign);
+
+          thumbPivot.quaternion.copy(baseQuat);
+          thumbPivot.userData.baseQuaternion = baseQuat.clone();
+
+          const thumb = new THREE.Mesh(
+            new THREE.CapsuleGeometry(0.01, thumbLen, 4, 8),
+            mat
+          );
+          // Offset thumb so base is at pivot
+          thumb.position.set(0, thumbLen / 2 + 0.01, 0);
+
+          thumbPivot.add(thumb);
+          hand.thumb = thumbPivot;
+          hand.add(thumbPivot);
+
+          return hand;
+        };
+
+        // Create hands container that follows camera
+        this.handsGroup = new THREE.Group();
+        this.camera.add(this.handsGroup);
+
+        // Right hand (blue for debug) - palm faces inward (toward center) and slightly down
+        this.rightHand = createHand(false, debugBlue);
+        this.rightHand.position.set(0.2, -0.2, -0.35);
+        // Rotate: flip palm inward by adding PI to Z rotation
+        this.rightHand.rotation.set(0.4, 0.3, Math.PI - 1.2);
+        this.handsGroup.add(this.rightHand);
+
+        // Left hand (skin color) - palm faces inward and slightly down
+        this.leftHand = createHand(true, skinColor);
+        this.leftHand.position.set(-0.2, -0.2, -0.35);
+        this.leftHand.rotation.set(0.4, -0.3, -Math.PI + 1.2);
+        this.handsGroup.add(this.leftHand);
+
+        // Store base positions for animation
+        this.handBaseY = -0.2;
+        this.handBobPhase = 0;
       }
 
       initSky() {
@@ -1091,6 +1200,50 @@
         }
 
         this.player.update(delta, this.objects);
+
+        // Hand bobbing animation
+        if (this.rightHand && this.leftHand) {
+          const isMoving = this.player.keys.forward || this.player.keys.backward ||
+            this.player.keys.left || this.player.keys.right;
+
+          if (isMoving && this.player.controls.isLocked) {
+            const bobSpeed = this.player.keys.sprint ? 12 : 8;
+            this.handBobPhase += delta * bobSpeed;
+
+            const bobY = Math.sin(this.handBobPhase) * 0.02;
+            const bobX = Math.cos(this.handBobPhase * 0.5) * 0.01;
+
+            this.rightHand.position.y = this.handBaseY + bobY;
+            this.rightHand.position.x = 0.2 + bobX;
+
+            this.leftHand.position.y = this.handBaseY - bobY; // Opposite phase
+            this.leftHand.position.x = -0.2 - bobX;
+          } else {
+            // Subtle idle sway
+            const idleSway = Math.sin(time * 1.5) * 0.005;
+            this.rightHand.position.y = this.handBaseY + idleSway;
+            this.leftHand.position.y = this.handBaseY + idleSway;
+            this.rightHand.position.x = 0.2;
+            this.leftHand.position.x = -0.2;
+          }
+
+          // Subtle finger curl animation
+          const fingerCurl = Math.sin(time * 2) * 0.15; // Small curl amount
+          [this.rightHand, this.leftHand].forEach(hand => {
+            if (hand.fingers) {
+              hand.fingers.forEach((finger, i) => {
+                // Each finger curls slightly, with slight offset
+                finger.rotation.x = finger.userData.baseRotX + fingerCurl + i * 0.02;
+              });
+            }
+            // Thumb animation using quaternions
+            if (hand.thumb) {
+              const curlQuat = new THREE.Quaternion();
+              curlQuat.setFromAxisAngle(new THREE.Vector3(1, 0, 0), fingerCurl * 0.7);
+              hand.thumb.quaternion.copy(hand.thumb.userData.baseQuaternion).multiply(curlQuat);
+            }
+          });
+        }
 
         // Sync Player Debug Mesh
         if (this.debugGroup.visible && this.playerDebugMesh) {
