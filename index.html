@@ -204,6 +204,150 @@
       }
     }
 
+    class NPC extends WorldObject {
+      static faceTexture = null;
+
+      constructor(position, skinColor = 0xffe0bd) {
+        const group = new THREE.Group();
+        const collider = new BoxCollider(new THREE.Vector3(0.6, 1.8, 0.4));
+        collider.offset.set(0, 0.9, 0);
+
+        super(group, collider);
+
+        // Humanoid model
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x3366ff });
+        const skinMat = new THREE.MeshStandardMaterial({ color: skinColor });
+
+        // Create face texture if not already created
+        if (!NPC.faceTexture) {
+          const canvas = document.createElement('canvas');
+          canvas.width = 64;
+          canvas.height = 64;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffe0bd'; // Base skin color for texture background
+          ctx.fillRect(0, 0, 64, 64);
+
+          // Eyes
+          ctx.fillStyle = 'black';
+          ctx.fillRect(16, 20, 8, 8);
+          ctx.fillRect(40, 20, 8, 8);
+
+          // Mouth
+          ctx.fillRect(24, 44, 16, 4);
+
+          NPC.faceTexture = new THREE.CanvasTexture(canvas);
+        }
+
+        // Torso: 0.8h, sits from y=0.6 to 1.4
+        const torso = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.8, 0.25), bodyMat);
+        torso.position.y = 1.0;
+        torso.castShadow = true;
+        group.add(torso);
+
+        // Head: 0.4h, sits from y=1.4 to 1.8
+        const faceMat = new THREE.MeshStandardMaterial({ map: NPC.faceTexture });
+        // Materials for [ +x, -x, +y, -y, +z, -z ]
+        const headMats = [skinMat, skinMat, skinMat, skinMat, faceMat, skinMat];
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), headMats);
+        head.position.y = 1.6;
+        head.castShadow = true;
+        group.add(head);
+
+        // Legs: 0.6h - Pivot at hips (y=0.6)
+        const legGeo = new THREE.BoxGeometry(0.2, 0.6, 0.2);
+
+        this.leftLegPivot = new THREE.Group();
+        this.leftLegPivot.position.set(-0.15, 0.6, 0);
+        const leftLeg = new THREE.Mesh(legGeo, bodyMat);
+        leftLeg.position.y = -0.3;
+        leftLeg.castShadow = true;
+        this.leftLegPivot.add(leftLeg);
+        group.add(this.leftLegPivot);
+
+        this.rightLegPivot = new THREE.Group();
+        this.rightLegPivot.position.set(0.15, 0.6, 0);
+        const rightLeg = new THREE.Mesh(legGeo, bodyMat);
+        rightLeg.position.y = -0.3;
+        rightLeg.castShadow = true;
+        this.rightLegPivot.add(rightLeg);
+        group.add(this.rightLegPivot);
+
+        // Arms: 0.6h - Pivot at shoulders (y=1.3)
+        const armGeo = new THREE.BoxGeometry(0.15, 0.6, 0.15);
+
+        this.leftArmPivot = new THREE.Group();
+        this.leftArmPivot.position.set(-0.35, 1.3, 0);
+        const leftArm = new THREE.Mesh(armGeo, skinMat);
+        leftArm.position.y = -0.3;
+        leftArm.castShadow = true;
+        this.leftArmPivot.add(leftArm);
+        group.add(this.leftArmPivot);
+
+        this.rightArmPivot = new THREE.Group();
+        this.rightArmPivot.position.set(0.35, 1.3, 0);
+        const rightArm = new THREE.Mesh(armGeo, skinMat);
+        rightArm.position.y = -0.3;
+        rightArm.castShadow = true;
+        this.rightArmPivot.add(rightArm);
+        group.add(this.rightArmPivot);
+
+        group.position.copy(position);
+
+        // AI State
+        this.velocity = new THREE.Vector3();
+        this.targetPos = position.clone();
+        this.moveSpeed = 2;
+        this.waitTime = 0;
+        this.walkPhase = 0;
+      }
+
+      update(delta, getGroundHeight) {
+        const currentPos = this.mesh.position;
+        const distToTarget = currentPos.distanceTo(this.targetPos);
+
+        if (this.waitTime > 0) {
+          this.waitTime -= delta;
+          // Idle animation
+          this.animateWalk(0, delta);
+        } else if (distToTarget > 0.5) {
+          // Move towards target
+          const dir = new THREE.Vector3().subVectors(this.targetPos, currentPos).normalize();
+          this.mesh.position.addScaledVector(dir, this.moveSpeed * delta);
+
+          // Rotate towards movement
+          const targetRot = Math.atan2(dir.x, dir.z);
+          this.mesh.rotation.y = THREE.MathUtils.lerp(this.mesh.rotation.y, targetRot, delta * 5);
+
+          this.walkPhase += delta * 8;
+          this.animateWalk(1, delta);
+        } else {
+          // Reached target, decide next action
+          this.waitTime = 2 + Math.random() * 5;
+          const range = 20;
+          this.targetPos.set(
+            currentPos.x + (Math.random() - 0.5) * range,
+            0,
+            currentPos.z + (Math.random() - 0.5) * range
+          );
+          // Bound within world
+          const halfSize = Config.worldSize / 2 - 10;
+          this.targetPos.x = Math.max(-halfSize, Math.min(halfSize, this.targetPos.x));
+          this.targetPos.z = Math.max(-halfSize, Math.min(halfSize, this.targetPos.z));
+        }
+
+        // Snap to ground
+        this.mesh.position.y = getGroundHeight(this.mesh.position.x, this.mesh.position.z);
+      }
+
+      animateWalk(intensity, delta) {
+        const angle = Math.sin(this.walkPhase) * 0.5 * intensity;
+        this.leftLegPivot.rotation.x = angle;
+        this.rightLegPivot.rotation.x = -angle;
+        this.leftArmPivot.rotation.x = -angle;
+        this.rightArmPivot.rotation.x = angle;
+      }
+    }
+
     class Player extends WorldObject {
       constructor(camera, domElement) {
         // Player is a Capsule: Radius 0.5, Height 1.8.
@@ -470,6 +614,7 @@
 
         this.clock = new THREE.Clock();
         this.objects = [];
+        this.npcs = [];
         this.player = new Player(this.camera, document.body);
 
         // Punch state
@@ -984,6 +1129,18 @@
           collider.offset.set(0, bHeight / 2, 0);
           this.objects.push(new StaticObject(m, collider));
         }
+
+        // NPCs
+        const skinColors = [0xffe0bd, 0xefcaab, 0x8d5524, 0xc68642];
+        for (let i = 0; i < 10; i++) {
+          const x = (Math.random() - 0.5) * (Config.worldSize - 40);
+          const z = (Math.random() - 0.5) * (Config.worldSize - 40);
+          const y = this.player.getGroundHeight(x, z);
+          const npc = new NPC(new THREE.Vector3(x, y, z), skinColors[Math.floor(Math.random() * skinColors.length)]);
+          this.scene.add(npc.mesh);
+          this.npcs.push(npc);
+          this.objects.push(npc); // Add to world objects for player collision
+        }
       }
 
       initGrass() {
@@ -1209,6 +1366,9 @@
         if (this.grassMaterial && this.grassMaterial.userData.shader) {
           this.grassMaterial.userData.shader.uniforms.time.value = time;
         }
+
+        // Update NPCs
+        this.npcs.forEach(npc => npc.update(delta, (x, z) => this.player.getGroundHeight(x, z)));
 
         this.player.update(delta, this.objects);
 
