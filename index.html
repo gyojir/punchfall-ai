@@ -57,13 +57,13 @@
 
     // --- Configuration ---
     const Config = {
-      playerHeight: 1.8,
       playerSpeed: 5,
-      playerSprintSpeed: 10,
-      jumpStrength: 8,
+      sprintMultiplier: 1.5,
+      jumpForce: 10,
       gravity: 20,
-      worldSize: 200,
-      renderDistance: 150
+      renderDistance: 500, // Reduced for sphere visibility
+      playerHeight: 1.7,
+      planetRadius: 200 // Radius of the world
     };
 
     // --- Math Helpers ---
@@ -125,9 +125,10 @@
     }
 
     class BoxCollider extends Collider {
-      constructor(size) {
+      constructor(size, offset = new THREE.Vector3()) {
         super('box');
         this.size = size; // Vector3
+        this.offset = offset; // Vector3
       }
     }
 
@@ -207,12 +208,12 @@
     class NPC extends WorldObject {
       static faceTexture = null;
 
-      constructor(position, skinColor = 0xffe0bd) {
+      constructor(scene, position, skinColor = 0xffe0bd) {
         const group = new THREE.Group();
-        const collider = new BoxCollider(new THREE.Vector3(0.6, 1.8, 0.4));
-        collider.offset.set(0, 0.9, 0);
+        const collider = new BoxCollider(new THREE.Vector3(0.6, 1.8, 0.4), new THREE.Vector3(0, 0.9, 0));
 
         super(group, collider);
+        this.scene = scene;
 
         // Humanoid model
         const bodyMat = new THREE.MeshStandardMaterial({ color: 0x3366ff });
@@ -293,67 +294,99 @@
 
         group.position.copy(position);
 
+        // Align to sphere surface
+        const up = position.clone().normalize();
+        group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+
+        this.scene.add(group);
+
         // AI State
         this.velocity = new THREE.Vector3();
-        this.targetPos = position.clone();
+        this.moveDir = new THREE.Vector3(1, 0, 0);
         this.moveSpeed = 2;
         this.waitTime = 0;
         this.walkPhase = 0;
+        this.changeDirTimer = 0;
       }
 
-      update(delta, getGroundHeight) {
-        const currentPos = this.mesh.position;
-        const distToTarget = currentPos.distanceTo(this.targetPos);
-
-        if (this.waitTime > 0) {
-          this.waitTime -= delta;
-          // Idle animation
-          this.animateWalk(0, delta);
-        } else if (distToTarget > 0.5) {
-          // Move towards target
-          const dir = new THREE.Vector3().subVectors(this.targetPos, currentPos).normalize();
-          this.mesh.position.addScaledVector(dir, this.moveSpeed * delta);
-
-          // Rotate towards movement
-          const targetRot = Math.atan2(dir.x, dir.z);
-          this.mesh.rotation.y = THREE.MathUtils.lerp(this.mesh.rotation.y, targetRot, delta * 5);
-
-          this.walkPhase += delta * 8;
-          this.animateWalk(1, delta);
-        } else {
-          // Reached target, decide next action
-          this.waitTime = 2 + Math.random() * 5;
-          const range = 20;
-          this.targetPos.set(
-            currentPos.x + (Math.random() - 0.5) * range,
-            0,
-            currentPos.z + (Math.random() - 0.5) * range
-          );
-          // Bound within world
-          const halfSize = Config.worldSize / 2 - 10;
-          this.targetPos.x = Math.max(-halfSize, Math.min(halfSize, this.targetPos.x));
-          this.targetPos.z = Math.max(-halfSize, Math.min(halfSize, this.targetPos.z));
+      getWireframe() {
+        if (!this.wireframe) {
+          const geo = new THREE.BoxGeometry(0.6, 1.8, 0.4);
+          geo.translate(0, 0.9, 0);
+          const mat = new THREE.MeshBasicMaterial({ color: 0xffff00, wireframe: true });
+          this.wireframe = new THREE.Mesh(geo, mat);
         }
+        return this.wireframe;
+      }
 
-        // Snap to ground
-        this.mesh.position.y = getGroundHeight(this.mesh.position.x, this.mesh.position.z);
+      update(delta, groundHeightFunc) {
+        const pos = this.mesh.position.clone();
+        const upVec = pos.clone().normalize();
 
-        // --- Knockback Physics ---
+        // 1. Align to Surface
+        const targetQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), upVec);
+        this.mesh.quaternion.slerp(targetQuat, 0.1);
+
+        // 2. Knockback Physics
         if (this.velocity.lengthSq() > 0.01) {
-          const move = this.velocity.clone().multiplyScalar(delta);
-          this.mesh.position.add(move);
-
-          // Apply friction / decay
+          this.mesh.position.addScaledVector(this.velocity, delta);
           this.velocity.multiplyScalar(0.9);
         } else {
           this.velocity.set(0, 0, 0);
         }
+
+        // 3. AI Movement
+        if (this.waitTime > 0) {
+          this.waitTime -= delta;
+          this.animateWalk(0, delta);
+        } else {
+          // Wander logic (tangent to surface)
+          this.changeDirTimer -= delta;
+          if (this.changeDirTimer <= 0) {
+            this.changeDirTimer = 2 + Math.random() * 3;
+            // Random tangent direction
+            const randVec = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5);
+            // Project onto tangent plane
+            this.moveDir = randVec.sub(upVec.clone().multiplyScalar(randVec.dot(upVec))).normalize();
+
+            // Random wait chance
+            if (Math.random() < 0.3) {
+              this.waitTime = 2 + Math.random() * 3;
+            }
+          }
+
+          if (this.velocity.length() < 0.5) {
+            this.mesh.position.addScaledVector(this.moveDir, this.moveSpeed * delta);
+            this.walkPhase += delta * 8;
+            this.animateWalk(1, delta);
+
+            // Rotate body to face move direction (in local space)
+            // Get move direction in local space
+            const localMoveDir = this.moveDir.clone().applyQuaternion(this.mesh.quaternion.clone().invert());
+            const targetRot = Math.atan2(localMoveDir.x, localMoveDir.z);
+            // Apply local Y rotation - we need to rotate around local up axis
+            // For simplicity, just skip complex rotation for now
+          }
+        }
+
+        // 4. Gravity & Ground Collision
+        const gravityDir = upVec.clone().negate();
+        this.velocity.addScaledVector(gravityDir, Config.gravity * delta);
+
+        const dist = this.mesh.position.length();
+        const groundR = Config.planetRadius;
+        if (dist < groundR) {
+          this.mesh.position.copy(pos.normalize().multiplyScalar(groundR));
+          // Kill radial velocity
+          const radialSpeed = this.velocity.dot(gravityDir);
+          if (radialSpeed > 0) {
+            this.velocity.addScaledVector(gravityDir, -radialSpeed);
+          }
+        }
       }
 
       takeKnockback(dir, force = 10) {
-        // Impact velocity
         this.velocity.copy(dir).normalize().multiplyScalar(force);
-        // Stun for a bit
         this.waitTime = Math.max(this.waitTime, 0.5);
       }
 
@@ -367,139 +400,198 @@
     }
 
     class Player extends WorldObject {
-      constructor(camera, domElement) {
+      constructor(camera, domElement, scene) {
         // Player is a Capsule: Radius 0.5, Height 1.8.
         super(null, new CapsuleCollider(0.5, 1.8));
         this.camera = camera;
+        this.domElement = domElement;
+        this.scene = scene; // Need scene to add wrapper
+
         this.velocity = new THREE.Vector3();
         this.onGround = false;
         this.canJump = false;
 
-        // Input State
+        // Spherical Gravity Setup
+        // We create a "PlayerWrapper" that aligns with the planet surface.
+        // The Camera sits inside this wrapper.
+        this.wrapper = new THREE.Group();
+        this.scene.add(this.wrapper);
+        this.wrapper.add(this.camera);
+
+        // Initial Position on top of the planet sphere
+        this.wrapper.position.set(0, Config.planetRadius + 2, 0);
+
+        // Control State
         this.keys = { forward: false, backward: false, left: false, right: false, jump: false, sprint: false, punch: false };
 
-        this.controls = new PointerLockControls(camera, domElement);
-        this.setupInput(domElement);
+        // Camera rotation (Pitch/Yaw relative to Wrapper)
+        this.camPitch = 0;
+        this.camYaw = 0;
+
+        this.initControls();
       }
 
-      setupInput(domElement) {
-        const onKeyDown = (e) => {
-          switch (e.code) {
-            case 'KeyW': this.keys.forward = true; break;
-            case 'KeyS': this.keys.backward = true; break;
-            case 'KeyA': this.keys.left = true; break;
-            case 'KeyD': this.keys.right = true; break;
-            case 'Space': this.keys.jump = true; break;
-            case 'ShiftLeft': this.keys.sprint = true; break;
-          }
-        };
-        const onKeyUp = (e) => {
-          switch (e.code) {
-            case 'KeyW': this.keys.forward = false; break;
-            case 'KeyS': this.keys.backward = false; break;
-            case 'KeyA': this.keys.left = false; break;
-            case 'KeyD': this.keys.right = false; break;
-            case 'Space': this.keys.jump = false; break;
-            case 'ShiftLeft': this.keys.sprint = false; break;
-          }
-        };
-        document.addEventListener('keydown', onKeyDown);
-        document.addEventListener('keyup', onKeyUp);
+      initControls() {
+        document.addEventListener('keydown', (e) => this.onKeyDown(e));
+        document.addEventListener('keyup', (e) => this.onKeyUp(e));
 
-        domElement.addEventListener('click', () => {
-          if (!this.controls.isLocked) this.controls.lock();
+        // Mouse Look
+        document.addEventListener('click', () => {
+          this.domElement.requestPointerLock();
         });
 
-        domElement.addEventListener('mousedown', (e) => {
-          if (this.controls.isLocked && e.button === 0) {
+        document.addEventListener('mousemove', (e) => {
+          if (document.pointerLockElement === this.domElement) {
+            const sensitivity = 0.002;
+            this.camYaw -= e.movementX * sensitivity;
+            this.camPitch -= e.movementY * sensitivity;
+
+            // Clamp Pitch
+            this.camPitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, this.camPitch));
+          }
+        });
+
+        // Left Click for Punch (only when pointer is locked)
+        document.addEventListener('mousedown', (e) => {
+          if (document.pointerLockElement === this.domElement && e.button === 0) {
             this.keys.punch = true;
           }
         });
-
-        this.controls.addEventListener('lock', () => document.getElementById('ui-overlay').style.opacity = '0.7');
-        this.controls.addEventListener('unlock', () => document.getElementById('ui-overlay').style.opacity = '1');
       }
 
-      update(delta, worldObjects) {
-        if (!this.controls.isLocked) return;
+      onKeyDown(e) {
+        switch (e.code) {
+          case 'KeyW': this.keys.forward = true; break;
+          case 'KeyS': this.keys.backward = true; break;
+          case 'KeyA': this.keys.left = true; break;
+          case 'KeyD': this.keys.right = true; break;
+          case 'Space': this.keys.jump = true; break;
+          case 'ShiftLeft': this.keys.sprint = true; break;
+          case 'KeyQ': this.keys.punch = true; break; // Punch key
+        }
+      }
 
-        // Physics
-        this.velocity.y -= Config.gravity * delta;
+      onKeyUp(e) {
+        switch (e.code) {
+          case 'KeyW': this.keys.forward = false; break;
+          case 'KeyS': this.keys.backward = false; break;
+          case 'KeyA': this.keys.left = false; break;
+          case 'KeyD': this.keys.right = false; break;
+          case 'Space': this.keys.jump = false; break;
+          case 'ShiftLeft': this.keys.sprint = false; break;
+        }
+      }
 
-        const speed = this.keys.sprint ? Config.playerSprintSpeed : Config.playerSpeed;
-        const moveDirection = new THREE.Vector3();
-        if (this.keys.forward) moveDirection.z -= 1;
-        if (this.keys.backward) moveDirection.z += 1;
-        if (this.keys.left) moveDirection.x -= 1;
-        if (this.keys.right) moveDirection.x += 1;
-        moveDirection.normalize();
+      // Helper to visualize player orientation
+      getWireframe() {
+        if (!this.wireframe) {
+          const geo = new THREE.CapsuleGeometry(0.5, 1, 4, 8); // height is cylinder height
+          const mat = new THREE.MeshBasicMaterial({ color: 0x00ff00, wireframe: true });
+          this.wireframe = new THREE.Mesh(geo, mat);
+        }
+        return this.wireframe; // Positioned manually in animate
+      }
 
-        const forward = new THREE.Vector3();
-        this.camera.getWorldDirection(forward);
-        forward.y = 0;
-        forward.normalize();
-        const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+      update(delta, objects) {
+        // 1. Orientation to Planet Center
+        const center = new THREE.Vector3(0, 0, 0);
+        const pos = this.wrapper.position.clone();
+        const upVec = pos.clone().normalize(); // This is the surface normal
 
-        const moveVector = new THREE.Vector3();
-        moveVector.addScaledVector(forward, -moveDirection.z);
-        moveVector.addScaledVector(right, moveDirection.x);
-        moveVector.multiplyScalar(speed * delta);
+        // Align wrapper UP to surface normal
+        // We use a helper quaternion to rotate from (0,1,0) to UpVec
+        const targetQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), upVec);
+        this.wrapper.quaternion.slerp(targetQuat, 0.1); // Smooth alignment
 
-        // Apply movement
-        this.camera.position.add(moveVector);
+        // 2. Physics & Gravity
+        // Gravity pulls DOWN relative to the wrapper (which is aligned to visual up)
+        // Actually, we are applying forces in Local Space of the Player Wrapper?
+        // No, let's keep velocity in World Space for proper falling?
+        // OR: Keep movement local to the surface.
 
-        // Prepare for depenetration
-        this.onGround = false;
+        // Let's use simpler logic: 
+        // Move along the "tangent" plane defined by upVec.
+        // Apply Gravity towards center.
 
-        // Depenetrate from objects
-        this.depenetrate(worldObjects);
+        const speed = this.keys.sprint ? Config.playerSpeed * Config.sprintMultiplier : Config.playerSpeed;
 
-        // Apply Gravity / Vertical Movement
-        this.camera.position.y += this.velocity.y * delta;
+        // Input Vector (Local to Camera/Player)
+        const input = new THREE.Vector3();
+        if (this.keys.forward) input.z -= 1;
+        if (this.keys.backward) input.z += 1;
+        if (this.keys.left) input.x -= 1;
+        if (this.keys.right) input.x += 1;
+        input.normalize();
 
-        // Depenetrate again to handle potential new collisions after vertical move
-        this.depenetrate(worldObjects);
+        // Rotate Input by Camera Yaw (Player rotation around local Y)
+        input.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.camYaw);
 
-        // Ground Check (Terrain)
-        const terrainHeight = this.getGroundHeight(this.camera.position.x, this.camera.position.z);
-        if (this.camera.position.y < terrainHeight + Config.playerHeight) {
-          this.camera.position.y = terrainHeight + Config.playerHeight;
-          this.velocity.y = 0;
+        // Convert Input from Local (Wrapper Space) to World Space
+        const moveDir = input.clone().applyQuaternion(this.wrapper.quaternion);
+
+        // Apply Move Force
+        const moveForce = moveDir.multiplyScalar(speed);
+
+        // Apply Gravity (Towards Center)
+        const gravityDir = pos.clone().normalize().negate();
+        this.velocity.addScaledVector(gravityDir, Config.gravity * delta);
+
+        // Ground Collision (Spherical)
+        const distFromCenter = pos.length();
+        const surfaceHeight = Config.planetRadius; // Wrapper is at feet level
+
+        if (distFromCenter <= surfaceHeight) {
           this.onGround = true;
-        }
+          // Snap to surface
+          this.wrapper.position.copy(pos.normalize().multiplyScalar(surfaceHeight));
 
-        if (this.onGround) {
-          this.canJump = true;
-        }
+          // Kill radial velocity (downward speed)
+          // project velocity onto gravityDir and subtract it if it's pointing down
+          const radialSpeed = this.velocity.dot(gravityDir);
+          if (radialSpeed > 0) { // Moving towards center
+            this.velocity.addScaledVector(gravityDir, -radialSpeed);
+          }
 
-        // Jump
-        if (this.keys.jump && this.canJump) {
-          this.velocity.y = Config.jumpStrength;
-          this.canJump = false;
+          // Apply Movement (Directly set velocity for responsiveness or add acceleration)
+          // For tight controls, let's blend velocity
+          this.velocity.addScaledVector(moveForce, delta * 5); // Acceleration
+          // Friction
+          this.velocity.multiplyScalar(1 - delta * 5);
+        } else {
           this.onGround = false;
         }
 
-        // World Bounds
-        const halfWorld = Config.worldSize / 2 - 5;
-        this.camera.position.x = Math.max(-halfWorld, Math.min(halfWorld, this.camera.position.x));
-        this.camera.position.z = Math.max(-halfWorld, Math.min(halfWorld, this.camera.position.z));
+        // Jump
+        if (this.onGround && this.keys.jump && this.canJump) {
+          // Jump UP (Surface Normal)
+          this.velocity.addScaledVector(upVec, Config.jumpForce);
+          this.onGround = false;
+        }
+        if (!this.keys.jump) this.canJump = true; // reset
 
-        // UI Update
-        document.getElementById('position-info').textContent =
-          `位置: (${Math.round(this.camera.position.x)}, ${Math.round(this.camera.position.y)}, ${Math.round(this.camera.position.z)})`;
-      }
+        // Apply Velocity
+        this.wrapper.position.addScaledVector(this.velocity, delta);
 
-      depenetrate(worldObjects) {
-        const playerPos = this.camera.position;
+        // Update Camera Local Rotation
+        this.camera.rotation.set(this.camPitch, this.camYaw, 0, 'YXZ');
+
+        // Collision Detection & Resolution (Simplified for Capsule vs WorldObjects)
+        // This is a placeholder for more robust collision.
+        // For now, let's assume player is a capsule.
         const capRadius = this.collider.radius;
         const capHeight = this.collider.height;
-        const capCenter = new THREE.Vector3(playerPos.x, playerPos.y - capHeight / 2, playerPos.z);
-
         const halfSeg = capHeight / 2 - capRadius;
+
+        // Player's capsule center in world space
+        const capCenter = this.wrapper.position.clone();
+        // Adjust for player's local Y (up)
+        capCenter.add(this.wrapper.up.clone().multiplyScalar(capHeight / 2));
+
+        // Capsule segment points (bottom and top sphere centers)
         const start = new THREE.Vector3(capCenter.x, capCenter.y - halfSeg, capCenter.z);
         const end = new THREE.Vector3(capCenter.x, capCenter.y + halfSeg, capCenter.z);
 
-        for (const obj of worldObjects) {
+        for (const obj of objects) { // Changed from worldObjects to objects
           if (!obj.collider) continue;
 
           let penetration = 0;
@@ -521,26 +613,65 @@
               if (dist === 0) normal.set(0, 1, 0);
             }
           } else if (obj.collider.type === 'box') {
-            const boxCenter = objPos;
+            // Transform Capsule Segment to Object Local Space
+            // Note: obj is WorldObject wrapper, need obj.mesh.matrixWorld
+            const matrixWorld = obj.mesh ? obj.mesh.matrixWorld : obj.matrixWorld;
+            if (!matrixWorld) continue;
+
+            const invMat = matrixWorld.clone().invert();
+
+            const localStart = start.clone().applyMatrix4(invMat);
+            const localEnd = end.clone().applyMatrix4(invMat);
+
+            // Box is implicitly AABB in local space, centered at offset
+            const boxCenter = obj.collider.offset ? obj.collider.offset : new THREE.Vector3(0, 0, 0);
             const halfSize = obj.collider.size.clone().multiplyScalar(0.5);
             const min = new THREE.Vector3().subVectors(boxCenter, halfSize);
             const max = new THREE.Vector3().addVectors(boxCenter, halfSize);
 
-            const closestOnBox = new THREE.Vector3(
-              Math.max(min.x, Math.min(max.x, capCenter.x)),
-              Math.max(min.y, Math.min(max.y, capCenter.y)),
-              Math.max(min.z, Math.min(max.z, capCenter.z))
-            );
+            // Closest Point on AABB to Line Segment (in Local Space)
+            // We can approximate by finding closest point on segment to box center? 
+            // Better: clamped distance for capsule sphere sweep against box.
 
-            const closestOnCap = closestPointOnSegment(closestOnBox, start, end);
+            // 1. Clamp a point on the segment? No, we need closest distance between segment and box.
+            // Simplified: Treat player as a point (center of capsule) for now? No, capsule is important.
+            // Let's use the "Closest Point on Box to Segment" logic.
 
-            const distSq = closestOnCap.distanceToSquared(closestOnBox);
-            if (distSq < capRadius * capRadius) {
-              const dist = Math.sqrt(distSq);
-              penetration = capRadius - dist;
-              normal.subVectors(closestOnCap, closestOnBox).normalize();
-              if (dist === 0) {
-                normal.set(0, 1, 0);
+            // Iterate closely spaced points on segment? Expensive.
+            // Standard approach: Closest point on Box Clamped.
+
+            // Let's check both ends and the center of the capsule segment against the box.
+            const checkPoints = [localStart, localEnd, new THREE.Vector3().lerpVectors(localStart, localEnd, 0.5)];
+
+            for (const p of checkPoints) {
+              const closestOnBox = new THREE.Vector3(
+                Math.max(min.x, Math.min(max.x, p.x)),
+                Math.max(min.y, Math.min(max.y, p.y)),
+                Math.max(min.z, Math.min(max.z, p.z))
+              );
+
+              // Now check distance
+              // We really want closest point on segment to this closestOnBox
+              const closestOnSeg = closestPointOnSegment(closestOnBox, localStart, localEnd);
+
+              const distSq = closestOnSeg.distanceToSquared(closestOnBox);
+              if (distSq < capRadius * capRadius) {
+                const dist = Math.sqrt(distSq);
+                const deep = capRadius - dist;
+
+                // Normal in Local Space
+                const localNormal = new THREE.Vector3().subVectors(closestOnSeg, closestOnBox).normalize();
+                if (dist === 0) localNormal.set(0, 1, 0); // fallback
+
+                // Transform Normal to World Space
+                // Only rotate, don't translate
+                const worldNormal = localNormal.transformDirection(matrixWorld).normalize();
+
+                // Accumulate penetration? Just take max for now
+                if (deep > penetration) {
+                  penetration = deep;
+                  normal.copy(worldNormal);
+                }
               }
             }
           } else if (obj.collider.type === 'plane') {
@@ -590,18 +721,13 @@
           }
 
           if (penetration > 0) {
-            this.camera.position.add(normal.multiplyScalar(penetration));
+            this.wrapper.position.add(normal.multiplyScalar(penetration));
             const velDot = this.velocity.dot(normal);
             if (velDot < 0) {
               this.velocity.sub(normal.multiplyScalar(velDot));
             }
-            if (normal.y > 0.5) {
-              this.onGround = true;
-              this.canJump = true;
-              this.velocity.y = Math.max(0, this.velocity.y);
-            }
             // Update capsule
-            const newPos = this.camera.position;
+            const newPos = this.wrapper.position;
             capCenter.set(newPos.x, newPos.y - capHeight / 2, newPos.z);
             start.set(capCenter.x, capCenter.y - halfSeg, capCenter.z);
             end.set(capCenter.x, capCenter.y + halfSeg, capCenter.z);
@@ -610,7 +736,119 @@
       }
 
       getGroundHeight(x, z) {
-        return Math.sin(x * 0.1) * Math.cos(z * 0.1) * 2 + Math.sin(x * 0.05) * 1.5;
+        // Spherical world
+        return Config.planetRadius;
+      }
+    }
+
+    class Tree extends WorldObject {
+      constructor(position) {
+        const group = new THREE.Group();
+
+        // Trunk
+        const trunkGeo = new THREE.CylinderGeometry(0.2, 0.4, 2, 8);
+        const trunkMat = new THREE.MeshStandardMaterial({ color: 0x8B4513 });
+        const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+        trunk.position.y = 1.0;
+        trunk.castShadow = true;
+        group.add(trunk);
+
+        // Leaves (Multiple layers)
+        const leavesGeo = new THREE.ConeGeometry(1.5, 3, 8);
+        const leavesMat = new THREE.MeshStandardMaterial({ color: 0x228b22 });
+
+        const l1 = new THREE.Mesh(leavesGeo, leavesMat);
+        l1.position.y = 2.5;
+        l1.castShadow = true;
+        group.add(l1);
+
+        const l2 = new THREE.Mesh(leavesGeo, leavesMat);
+        l2.scale.set(0.8, 0.8, 0.8);
+        l2.position.y = 3.5;
+        l2.castShadow = true;
+        group.add(l2);
+
+        // Collider
+        const collider = new BoxCollider(new THREE.Vector3(0.5, 2, 0.5), new THREE.Vector3(0, 1, 0));
+
+        // Set position and rotation BEFORE super()
+        group.position.copy(position);
+        const up = position.clone().normalize();
+        group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+
+        super(group, collider);
+      }
+    }
+
+    class Rock extends WorldObject {
+      constructor(position, size = 1.0) {
+        const group = new THREE.Group();
+
+        const geo = new THREE.DodecahedronGeometry(size, 0);
+        const mat = new THREE.MeshStandardMaterial({ color: 0x808080 });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+
+        // Random rotation
+        mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+
+        group.add(mesh);
+
+        const collider = new BoxCollider(new THREE.Vector3(size * 1.5, size * 1.5, size * 1.5));
+
+        // Set position and rotation BEFORE super()
+        group.position.copy(position);
+        const up = position.clone().normalize();
+        group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+
+        super(group, collider);
+      }
+    }
+
+    class Building extends WorldObject {
+      constructor(position) {
+        const group = new THREE.Group();
+
+        const width = 4;
+        const height = 3;
+        const depth = 4;
+
+        // Walls
+        const geo = new THREE.BoxGeometry(width, height, depth);
+        const mat = new THREE.MeshStandardMaterial({ color: 0xccaa88 });
+        const walls = new THREE.Mesh(geo, mat);
+        walls.position.y = height / 2;
+        walls.castShadow = true;
+        walls.receiveShadow = true;
+        group.add(walls);
+
+        // Roof
+        const roofGeo = new THREE.ConeGeometry(width * 0.8, 2, 4);
+        const roofMat = new THREE.MeshStandardMaterial({ color: 0x883333 });
+        const roof = new THREE.Mesh(roofGeo, roofMat);
+        roof.position.y = height + 1;
+        roof.rotation.y = Math.PI / 4;
+        roof.castShadow = true;
+        group.add(roof);
+
+        // Door
+        const doorGeo = new THREE.PlaneGeometry(1, 2);
+        const doorMat = new THREE.MeshStandardMaterial({ color: 0x442200 });
+        const door = new THREE.Mesh(doorGeo, doorMat);
+        door.position.set(0, 1, depth / 2 + 0.01);
+        group.add(door);
+
+        const collider = new BoxCollider(new THREE.Vector3(width, height, depth), new THREE.Vector3(0, height / 2, 0));
+
+        // Set position and rotation BEFORE super() so WorldObject.position reference is correct
+        group.position.copy(position);
+
+        // Align to Surface
+        const up = position.clone().normalize();
+        group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+
+        super(group, collider);
       }
     }
 
@@ -789,10 +1027,28 @@
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         document.body.appendChild(this.renderer.domElement);
 
+        window.game = this; // Expose for global access
+
         this.clock = new THREE.Clock();
         this.objects = [];
         this.npcs = [];
-        this.player = new Player(this.camera, document.body);
+
+        // Planet Ground
+        const groundGeo = new THREE.SphereGeometry(Config.planetRadius, 128, 128);
+        const groundMat = new THREE.MeshStandardMaterial({
+          color: 0x55aa55,
+          roughness: 0.8,
+          metalness: 0.1
+        });
+        this.ground = new THREE.Mesh(groundGeo, groundMat);
+        this.ground.receiveShadow = true;
+        this.scene.add(this.ground);
+        // Debug wireframe for ground
+        // const wireGeo = new THREE.WireframeGeometry(groundGeo);
+        // const wire = new THREE.LineSegments(wireGeo);
+        // this.scene.add(wire);
+
+        this.player = new Player(this.camera, document.body, this.scene);
 
         // Punch state
         this.isPunching = false;
@@ -808,7 +1064,12 @@
         this.debugGroup = new THREE.Group();
         this.debugGroup.visible = false;
         this.scene.add(this.debugGroup);
-        document.addEventListener('keydown', (e) => { if (e.code === 'F3') this.toggleDebug(); });
+        document.addEventListener('keydown', (e) => {
+          if (e.code === 'F3') {
+            e.preventDefault();
+            this.toggleDebug();
+          }
+        });
 
         window.addEventListener('resize', () => this.onResize());
 
@@ -852,30 +1113,83 @@
         envScene.background = new THREE.Color(0x87ceeb);
         this.scene.environment = pmremGenerator.fromScene(envScene).texture;
 
-        const grGeo = new THREE.PlaneGeometry(Config.worldSize, Config.worldSize, 50, 50);
-        const vertices = grGeo.attributes.position.array;
-        for (let i = 0; i < vertices.length; i += 3) {
-          vertices[i + 2] = this.player.getGroundHeight(vertices[i], vertices[i + 1]);
-        }
-        grGeo.computeVertexNormals();
-        const grMat = new THREE.MeshStandardMaterial({ color: 0x3a5b3f, roughness: 0.95 });
-        const ground = new THREE.Mesh(grGeo, grMat);
-        ground.rotation.x = -Math.PI / 2;
-        ground.receiveShadow = true;
-        this.scene.add(ground);
-
-        this.scene.add(ground);
-
-        this.generateWorld();
-        this.initGrass();
-
-        // New Atmosphere
         this.initSky();
         this.initClouds();
         this.initStars();
 
+        this.initWorldObjects();
+        this.initNPCs();
+        this.initGrass();
+
         // Player Hands
         this.initHands();
+      }
+
+      getRandomSurfacePosition() {
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        const r = Config.planetRadius;
+
+        const x = r * Math.sin(phi) * Math.cos(theta);
+        const y = r * Math.cos(phi);
+        const z = r * Math.sin(phi) * Math.sin(theta);
+        return new THREE.Vector3(x, y, z);
+      }
+
+      initWorldObjects() {
+        // Trees
+        for (let i = 0; i < 50; i++) {
+          const pos = this.getRandomSurfacePosition();
+          const tree = new Tree(pos);
+          this.scene.add(tree.mesh);
+          this.objects.push(tree);
+        }
+
+        // Rocks
+        for (let i = 0; i < 30; i++) {
+          const pos = this.getRandomSurfacePosition();
+          const rock = new Rock(pos, 0.5 + Math.random() * 1.5);
+          this.scene.add(rock.mesh);
+          this.objects.push(rock);
+        }
+
+        // Buildings
+        for (let i = 0; i < 10; i++) {
+          const pos = this.getRandomSurfacePosition();
+          const building = new Building(pos);
+          this.scene.add(building.mesh);
+          this.objects.push(building);
+        }
+      }
+
+      initNPCs() {
+        // Spawn some NPCs near the player's starting position (top of sphere)
+        const playerStartUp = new THREE.Vector3(0, 1, 0); // Player starts at top
+
+        for (let i = 0; i < 5; i++) {
+          // Slightly offset from top of sphere
+          const angle = (i / 5) * Math.PI * 2;
+          const spread = 0.1; // How far from the pole (in radians)
+          const theta = angle;
+          const phi = spread + Math.random() * 0.1;
+
+          const x = Config.planetRadius * Math.sin(phi) * Math.cos(theta);
+          const y = Config.planetRadius * Math.cos(phi);
+          const z = Config.planetRadius * Math.sin(phi) * Math.sin(theta);
+
+          const pos = new THREE.Vector3(x, y, z);
+          const npc = new NPC(this.scene, pos);
+          this.npcs.push(npc);
+          this.objects.push(npc);
+        }
+
+        // Spawn additional NPCs randomly across the planet
+        for (let i = 0; i < 15; i++) {
+          const pos = this.getRandomSurfacePosition();
+          const npc = new NPC(this.scene, pos);
+          this.npcs.push(npc);
+          this.objects.push(npc);
+        }
       }
 
       initHands() {
@@ -1314,13 +1628,28 @@
         // NPCs
         const skinColors = [0xffe0bd, 0xefcaab, 0x8d5524, 0xc68642];
         for (let i = 0; i < 10; i++) {
-          const x = (Math.random() - 0.5) * (Config.worldSize - 40);
-          const z = (Math.random() - 0.5) * (Config.worldSize - 40);
-          const y = this.player.getGroundHeight(x, z);
-          const npc = new NPC(new THREE.Vector3(x, y, z), skinColors[Math.floor(Math.random() * skinColors.length)]);
-          this.scene.add(npc.mesh);
+          // Random Point on Sphere Surface
+          const theta = Math.random() * Math.PI * 2;
+          const phi = Math.acos(2 * Math.random() - 1);
+          const r = Config.planetRadius; // Surface
+
+          const x = r * Math.sin(phi) * Math.cos(theta);
+          const y = r * Math.cos(phi);
+          const z = r * Math.sin(phi) * Math.sin(theta);
+
+          const position = new THREE.Vector3(x, y, z);
+          // Align NPC mesh initial rotation to surface?
+          // NPC constructor aligns body? update() handles alignment.
+          // But initial position needs to be correct.
+
+          // Note: NPC class expects position.
+          // We need slightly above surface? NPC handles grounding.
+          position.multiplyScalar(1.05); // Start slightly in air
+
+          const npc = new NPC(this.scene, position);
+          npc.body.material.color.setHex(skinColors[Math.floor(Math.random() * skinColors.length)]);
           this.npcs.push(npc);
-          this.objects.push(npc); // Add to world objects for player collision
+          this.objects.push(npc);
         }
       }
 
@@ -1440,16 +1769,26 @@
         this.grassMesh.receiveShadow = true;
 
         for (let i = 0; i < grassCount; i++) {
-          const x = (Math.random() - 0.5) * Config.worldSize;
-          const z = (Math.random() - 0.5) * Config.worldSize;
-          const y = this.player.getGroundHeight(x, z);
+          // Spherical Distribution
+          const theta = Math.random() * Math.PI * 2;
+          const phi = Math.acos(2 * Math.random() - 1);
+          const r = Config.planetRadius;
+
+          const x = r * Math.sin(phi) * Math.cos(theta);
+          const y = r * Math.cos(phi);
+          const z = r * Math.sin(phi) * Math.sin(theta);
 
           dummy.position.set(x, y, z);
-          // Random rotation around Y
-          dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
+
+          // Align to surface normal
+          const up = new THREE.Vector3(x, y, z).normalize();
+          dummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+
+          // Random Random rotation around local Y (Grass Up)
+          dummy.rotateY(Math.random() * Math.PI * 2);
 
           // Random scale
-          const s = 0.5 + Math.random() * 0.5; // Slightly smaller/varied
+          const s = 0.5 + Math.random() * 0.5;
           dummy.scale.set(s, s, s);
 
           dummy.updateMatrix();
@@ -1460,9 +1799,6 @@
           c.offsetHSL(0, 0, (Math.random() - 0.5) * 0.1);
           this.grassMesh.setColorAt(i, c);
         }
-
-
-
 
         this.grassMesh.instanceMatrix.needsUpdate = true;
         this.grassMesh.instanceColor.needsUpdate = true;
@@ -1475,25 +1811,50 @@
           // Player Debug
           const playerWire = this.player.getWireframe();
           if (playerWire) {
-            this.playerDebugMesh = playerWire;
             this.debugGroup.add(playerWire);
+            this.debugObjects.push({ wire: playerWire, target: this.player });
           }
 
-          this.debugObjects = [];
           this.objects.forEach(obj => {
-            const wire = obj.getWireframe();
+            if (!obj.collider) return;
+
+            let wire;
+            if (obj.collider.type === 'box') {
+              const size = obj.collider.size;
+              const geo = new THREE.BoxGeometry(size.x, size.y, size.z);
+              if (obj.collider.offset) {
+                geo.translate(obj.collider.offset.x, obj.collider.offset.y, obj.collider.offset.z);
+              }
+              const mat = new THREE.MeshBasicMaterial({ color: 0xffff00, wireframe: true });
+              wire = new THREE.Mesh(geo, mat);
+            } else if (obj.collider.type === 'sphere') {
+              const geo = new THREE.SphereGeometry(obj.collider.radius, 8, 8);
+              if (obj.collider.offset) {
+                geo.translate(obj.collider.offset.x, obj.collider.offset.y, obj.collider.offset.z);
+              }
+              const mat = new THREE.MeshBasicMaterial({ color: 0xffff00, wireframe: true });
+              wire = new THREE.Mesh(geo, mat);
+            } else if (obj.collider.type === 'capsule') {
+              const geo = new THREE.CylinderGeometry(obj.collider.radius, obj.collider.radius, obj.collider.height, 8);
+              if (obj.collider.offset) {
+                geo.translate(obj.collider.offset.x, obj.collider.offset.y, obj.collider.offset.z);
+              }
+              const mat = new THREE.MeshBasicMaterial({ color: 0xffff00, wireframe: true });
+              wire = new THREE.Mesh(geo, mat);
+            } else {
+              wire = obj.getWireframe ? obj.getWireframe() : null;
+            }
+
             if (wire) {
-              wire.position.copy(obj.position);
-              if (obj.mesh) wire.quaternion.copy(obj.mesh.quaternion);
               this.debugGroup.add(wire);
-              this.debugObjects.push({ source: obj, wire: wire });
+              this.debugObjects.push({ wire: wire, target: obj });
             }
           });
 
           // Punch Hit Detection Debug
           const punchDebugGroup = new THREE.Group();
           this.punchDebugGroup = punchDebugGroup;
-          this.punchDebugGroup.visible = false;
+          this.punchDebugGroup.visible = false; // toggled else where?
           this.debugGroup.add(punchDebugGroup);
 
           // Rectangular hit area (Total: Width 2, Height 2, Depth 3)
@@ -1537,13 +1898,18 @@
         }
 
         // Update Sky position to follow camera
+        // Update Sky position to follow player (center of sphere)
+        // Actually Sky should be fixed at center (0,0,0) or large enough?
+        // If planet is at 0,0,0, Sky should be around it.
+        // Let's keep Sky at 0,0,0.
         if (this.sky) {
-          this.sky.position.copy(this.camera.position);
+          this.sky.position.set(0, 0, 0);
         }
 
-        // Update Stars position to follow camera
+        // Update Stars position to follow camera? 
+        // Or fixed? Fixed is better for planet rotation feel.
         if (this.stars) {
-          this.stars.position.copy(this.camera.position);
+          this.stars.position.set(0, 0, 0);
         }
 
         // Update Stars Opacity
@@ -1568,16 +1934,38 @@
 
         this.player.update(delta, this.objects);
 
+        // Update Debug Objects Transforms
+        if (this.debugGroup && this.debugGroup.visible && this.debugObjects) {
+          this.debugObjects.forEach(d => {
+            if (d.target && d.wire) {
+              let matrixWorld;
+              if (d.target.wrapper) matrixWorld = d.target.wrapper.matrixWorld;
+              else if (d.target.mesh) matrixWorld = d.target.mesh.matrixWorld;
+              else if (d.target.matrixWorld) matrixWorld = d.target.matrixWorld;
+
+              if (matrixWorld) {
+                d.wire.position.setFromMatrixPosition(matrixWorld);
+                d.wire.quaternion.setFromRotationMatrix(matrixWorld);
+              }
+            }
+          });
+        }
+
         // Meteor Logic
         // Spawn meteors at night
         if (this.sunPosition && this.sunPosition.y < -50000) { // Night time
-          if (Math.random() < 0.005) { // Spawn chance (0.1%)
-            const range = 100;
+          if (Math.random() < 0.005) { // Spawn chance
+            // Random Point on Sphere Shell
+            const spawnRadius = Config.planetRadius + 100;
+            const theta = Math.random() * Math.PI * 2;
+            const phi = Math.acos(2 * Math.random() - 1);
+
             const spawnPos = new THREE.Vector3(
-              this.camera.position.x + (Math.random() - 0.5) * range,
-              100,
-              this.camera.position.z + (Math.random() - 0.5) * range
+              spawnRadius * Math.sin(phi) * Math.cos(theta),
+              spawnRadius * Math.sin(phi) * Math.sin(theta),
+              spawnRadius * Math.cos(phi)
             );
+
             this.meteors.push(new Meteor(this.scene, spawnPos));
           }
         }
@@ -1731,7 +2119,7 @@
           const isMoving = this.player.keys.forward || this.player.keys.backward ||
             this.player.keys.left || this.player.keys.right;
 
-          if (isMoving && this.player.controls.isLocked) {
+          if (isMoving && document.pointerLockElement) {
             const bobSpeed = this.player.keys.sprint ? 12 : 8;
             this.handBobPhase += delta * bobSpeed;
 
@@ -1791,15 +2179,18 @@
 
         // Sync Player Debug Mesh
         if (this.debugGroup.visible && this.playerDebugMesh) {
-          this.playerDebugMesh.position.copy(this.player.camera.position);
+          this.playerDebugMesh.position.copy(this.player.wrapper.position); // Changed from camera.position to wrapper.position
+          this.playerDebugMesh.quaternion.copy(this.player.wrapper.quaternion); // Sync Rotation
         }
 
         // Sync World Objects Debug (including NPCs)
-        if (this.debugGroup.visible && this.debugObjects) {
-          this.debugObjects.forEach(d => {
-            d.wire.position.copy(d.source.position);
-            if (d.source.mesh) d.wire.quaternion.copy(d.source.mesh.quaternion);
-          });
+        if (this.debugGroup.visible) {
+          for (const obj of this.objects) {
+            if (obj.debugMesh) {
+              obj.debugMesh.position.copy(obj.mesh.position || obj.position); // obj might be Group
+              obj.debugMesh.quaternion.copy(obj.mesh.quaternion || obj.quaternion); // Sync Rotation
+            }
+          }
         }
 
         // Sync Punch Debug
@@ -1810,11 +2201,27 @@
           this.punchDebugGroup.visible = this.isPunching && p > 0.3 && p < 0.6;
         }
 
+        // UI Update
+        if (document.pointerLockElement) {
+          document.getElementById('ui-overlay').style.opacity = '0.7';
+        } else {
+          document.getElementById('ui-overlay').style.opacity = '1';
+        }
+
         // Render
         this.renderer.setScissorTest(true);
         this.renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
         this.renderer.setScissor(0, 0, window.innerWidth, window.innerHeight);
         this.renderer.render(this.scene, this.camera);
+
+        // Position Info Update
+        if (this.player && this.player.wrapper) {
+          const pPos = this.player.wrapper.position;
+          const infoEl = document.getElementById('position-info');
+          if (infoEl) {
+            infoEl.textContent = `位置: ${pPos.x.toFixed(1)}, ${pPos.y.toFixed(1)}, ${pPos.z.toFixed(1)}`;
+          }
+        }
 
         const mapSize = Math.min(window.innerWidth, window.innerHeight) * 0.3;
         const mapMargin = 20;
@@ -1847,3 +2254,4 @@
 </body>
 
 </html>
+```
