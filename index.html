@@ -57,12 +57,12 @@
     // --- Configuration ---
     const Config = {
       playerSpeed: 5,
-      sprintMultiplier: 1.5,
-      jumpForce: 10,
+      sprintMultiplier: 5.5,
+      jumpForce: 20,
       gravity: 20,
       renderDistance: 2000, // Reduced for sphere visibility
       playerHeight: 1.7,
-      planetRadius: 200 // Radius of the world
+      planetRadius: 50 // Radius of the world
     };
 
     // --- Math Helpers ---
@@ -498,9 +498,10 @@
         const upVec = pos.clone().normalize(); // This is the surface normal
 
         // Align wrapper UP to surface normal
-        // We use a helper quaternion to rotate from (0,1,0) to UpVec
-        const targetQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), upVec);
-        this.wrapper.quaternion.slerp(targetQuat, 0.1); // Smooth alignment
+        // Align wrapper UP to surface normal using Parallel Transport
+        const currentUp = new THREE.Vector3(0, 1, 0).applyQuaternion(this.wrapper.quaternion);
+        const alignQuat = new THREE.Quaternion().setFromUnitVectors(currentUp, upVec);
+        this.wrapper.quaternion.premultiply(alignQuat);
 
         // 2. Physics & Gravity
         // Gravity pulls DOWN relative to the wrapper (which is aligned to visual up)
@@ -876,12 +877,15 @@
 
         this.scene.add(this.mesh);
 
-        // Random velocity: Down and slightly sideways (Speed 1/10x)
-        this.velocity = new THREE.Vector3(
-          (Math.random() - 0.5) * 2,
-          -5 - Math.random() * 2,
-          (Math.random() - 0.5) * 2
-        );
+        // Velocity towards planet center
+        const dir = this.mesh.position.clone().normalize().negate();
+        dir.x += (Math.random() - 0.5) * 0.3;
+        dir.y += (Math.random() - 0.5) * 0.3;
+        dir.z += (Math.random() - 0.5) * 0.3;
+        dir.normalize();
+
+        const speed = 10 + Math.random() * 10;
+        this.velocity = dir.multiplyScalar(speed);
 
         // Orient mesh to velocity
         const target = new THREE.Vector3().addVectors(this.mesh.position, this.velocity);
@@ -905,9 +909,8 @@
         this.core.rotation.z += delta * 10;
         this.core.rotation.y += delta * 5;
 
-        // Ground check
-        const groundY = groundHeightFunc(this.mesh.position.x, this.mesh.position.z);
-        if (this.mesh.position.y < groundY) {
+        // Ground check (Spherical)
+        if (this.mesh.position.length() < Config.planetRadius) {
           this.isDead = true;
           this.dispose();
         }
@@ -1446,12 +1449,12 @@
           side: THREE.DoubleSide
         });
 
-        const cloudCount = 40;
+        const cloudCount = 10;
         for (let i = 0; i < cloudCount; i++) {
           const cloudGroup = new THREE.Group();
 
           // Random position on sphere shell
-          const r = Config.planetRadius * 1.5 + (Math.random() - 0.5) * 30; // Altitude vary
+          const r = Config.planetRadius * 5.0 + (Math.random() - 0.5) * 30; // Altitude vary
           const theta = Math.random() * Math.PI * 2;
           const phi = Math.acos(2 * Math.random() - 1);
 
@@ -1910,23 +1913,25 @@
           });
         }
 
-        // Meteor Logic
-        // Spawn meteors at night
-        if (this.sunPosition && this.sunPosition.y < -50000) { // Night time
-          if (Math.random() < 0.005) { // Spawn chance
-            // Random Point on Sphere Shell
-            const spawnRadius = Config.planetRadius + 100;
-            const theta = Math.random() * Math.PI * 2;
-            const phi = Math.acos(2 * Math.random() - 1);
+        // Meteor Logic (Time based)
+        if (this.meteorTimer === undefined) this.meteorTimer = 0;
+        this.meteorTimer += delta;
 
-            const spawnPos = new THREE.Vector3(
-              spawnRadius * Math.sin(phi) * Math.cos(theta),
-              spawnRadius * Math.sin(phi) * Math.sin(theta),
-              spawnRadius * Math.cos(phi)
-            );
+        if (this.meteorTimer > 5.0) {
+          this.meteorTimer = 0;
 
-            this.meteors.push(new Meteor(this.scene, spawnPos));
-          }
+          // Random Point on Sphere Shell
+          const spawnRadius = Config.planetRadius + 100;
+          const theta = Math.random() * Math.PI * 2;
+          const phi = Math.acos(2 * Math.random() - 1);
+
+          const spawnPos = new THREE.Vector3(
+            spawnRadius * Math.sin(phi) * Math.cos(theta),
+            spawnRadius * Math.sin(phi) * Math.sin(theta),
+            spawnRadius * Math.cos(phi)
+          );
+
+          this.meteors.push(new Meteor(this.scene, spawnPos));
         }
 
         // Update meteors
