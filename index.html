@@ -614,6 +614,165 @@
       }
     }
 
+    class Meteor {
+      constructor(scene, startPos) {
+        this.scene = scene;
+        this.mesh = new THREE.Group();
+        this.mesh.position.copy(startPos);
+
+        // Core
+        // Core (Size 10x: 0.5 -> 5.0)
+        const coreGeo = new THREE.SphereGeometry(5.0, 8, 8);
+        const coreMat = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
+        this.core = new THREE.Mesh(coreGeo, coreMat);
+        this.mesh.add(this.core);
+
+        // Trail (Size 10x: 0.4 -> 4.0, Length 8 -> 80)
+        // Adjust orientation: Rotate X -PI/2 points Tip to -Z (Backwards)
+        const trailH = 80;
+        const trailGeo = new THREE.ConeGeometry(4.0, trailH, 8);
+        trailGeo.rotateX(-Math.PI / 2);
+        trailGeo.translate(0, 0, -trailH / 2);
+        const trailMat = new THREE.MeshBasicMaterial({ color: 0xff4400, transparent: true, opacity: 0.8 });
+        this.trail = new THREE.Mesh(trailGeo, trailMat);
+        this.mesh.add(this.trail);
+
+        this.scene.add(this.mesh);
+
+        // Random velocity: Down and slightly sideways (Speed 1/10x)
+        this.velocity = new THREE.Vector3(
+          (Math.random() - 0.5) * 2,
+          -5 - Math.random() * 2,
+          (Math.random() - 0.5) * 2
+        );
+
+        // Orient mesh to velocity
+        const target = new THREE.Vector3().addVectors(this.mesh.position, this.velocity);
+        this.mesh.lookAt(target);
+
+        this.isDead = false;
+      }
+
+      takeHit(dir, force) {
+        // Deflect!
+        this.velocity.copy(dir).multiplyScalar(force);
+        // Spin randomly
+        this.mesh.rotation.x = Math.random() * Math.PI;
+        this.mesh.rotation.y = Math.random() * Math.PI;
+      }
+
+      update(delta, groundHeightFunc) {
+        this.mesh.position.addScaledVector(this.velocity, delta);
+
+        // Rotate core for effect
+        this.core.rotation.z += delta * 10;
+        this.core.rotation.y += delta * 5;
+
+        // Ground check
+        const groundY = groundHeightFunc(this.mesh.position.x, this.mesh.position.z);
+        if (this.mesh.position.y < groundY) {
+          this.isDead = true;
+          this.dispose();
+        }
+      }
+
+      dispose() {
+        this.scene.remove(this.mesh);
+        this.core.geometry.dispose();
+        this.core.material.dispose();
+        this.trail.geometry.dispose();
+        this.trail.material.dispose();
+      }
+    }
+
+    class Explosion {
+      constructor(scene, position) {
+        this.scene = scene;
+        this.particles = [];
+        this.isDead = false;
+        this.lifeTime = 0;
+        this.maxLife = 1.2; // Slightly longer life
+
+        // 1. Central Flash (Shockwave)
+        const flashGeo = new THREE.SphereGeometry(2, 16, 16);
+        const flashMat = new THREE.MeshBasicMaterial({ color: 0xffffaa, transparent: true, opacity: 1.0 });
+        this.flash = new THREE.Mesh(flashGeo, flashMat);
+        this.flash.position.copy(position);
+        this.scene.add(this.flash);
+
+        // 2. Debris Particles
+        const particleCount = 60; // Increased count
+        const geometry = new THREE.BoxGeometry(2, 2, 2);
+
+        // Colors: Red, Orange, Yellow
+        const colors = [0xff4400, 0xffaa00, 0xffff00];
+
+        for (let i = 0; i < particleCount; i++) {
+          const color = colors[Math.floor(Math.random() * colors.length)];
+          const mat = new THREE.MeshBasicMaterial({ color: color });
+          const mesh = new THREE.Mesh(geometry, mat);
+          mesh.position.copy(position);
+
+          // Random velocity outward (Explosive!)
+          const speed = 10 + Math.random() * 40;
+          const velocity = new THREE.Vector3(
+            (Math.random() - 0.5),
+            (Math.random() * 0.5 + 0.2), // Upward bias
+            (Math.random() - 0.5)
+          ).normalize().multiplyScalar(speed);
+
+          this.scene.add(mesh);
+          this.particles.push({ mesh, velocity });
+        }
+      }
+
+      update(delta) {
+        this.lifeTime += delta;
+        if (this.lifeTime > this.maxLife) {
+          this.isDead = true;
+          this.dispose();
+          return;
+        }
+
+        const progress = this.lifeTime / this.maxLife;
+
+        // Flash Update: Expand and Fade
+        if (this.flash) {
+          const flashScale = 1.0 + progress * 15.0; // Expand rapidly
+          this.flash.scale.setScalar(flashScale);
+          this.flash.material.opacity = Math.max(0, 1.0 - progress * 3.0); // Fade quick
+        }
+
+        // Particle Update
+        const gravity = new THREE.Vector3(0, -60, 0); // Heavier gravity
+        for (const p of this.particles) {
+          p.velocity.addScaledVector(gravity, delta);
+          p.mesh.position.addScaledVector(p.velocity, delta);
+
+          // Spin
+          p.mesh.rotation.x += p.velocity.z * delta * 0.2;
+          p.mesh.rotation.y += p.velocity.x * delta * 0.2;
+
+          // Shrink
+          p.mesh.scale.setScalar(1.0 - progress);
+        }
+      }
+
+      dispose() {
+        if (this.flash) {
+          this.scene.remove(this.flash);
+          this.flash.geometry.dispose();
+          this.flash.material.dispose();
+          this.flash = null;
+        }
+        for (const p of this.particles) {
+          this.scene.remove(p.mesh);
+          p.mesh.geometry.dispose();
+          p.mesh.material.dispose();
+        }
+      }
+    }
+
     class Game {
       constructor() {
         this.scene = new THREE.Scene();
@@ -641,6 +800,8 @@
         this.punchDuration = 0.4; // seconds
         this.hasHitNPC = false;
         this.debugObjects = [];
+        this.meteors = [];
+        this.explosions = []; // Store active explosions
 
         this.setupTopCamera();
 
@@ -1407,6 +1568,40 @@
 
         this.player.update(delta, this.objects);
 
+        // Meteor Logic
+        // Spawn meteors at night
+        if (this.sunPosition && this.sunPosition.y < -50000) { // Night time
+          if (Math.random() < 0.005) { // Spawn chance (0.1%)
+            const range = 100;
+            const spawnPos = new THREE.Vector3(
+              this.camera.position.x + (Math.random() - 0.5) * range,
+              100,
+              this.camera.position.z + (Math.random() - 0.5) * range
+            );
+            this.meteors.push(new Meteor(this.scene, spawnPos));
+          }
+        }
+
+        // Update meteors
+        for (let i = this.meteors.length - 1; i >= 0; i--) {
+          const m = this.meteors[i];
+          m.update(delta, (x, z) => this.player.getGroundHeight(x, z));
+          if (m.isDead) {
+            // Trigger explosion at meteor position
+            this.explosions.push(new Explosion(this.scene, m.mesh.position));
+            this.meteors.splice(i, 1);
+          }
+        }
+
+        // Update explosions
+        for (let i = this.explosions.length - 1; i >= 0; i--) {
+          const ex = this.explosions[i];
+          ex.update(delta);
+          if (ex.isDead) {
+            this.explosions.splice(i, 1);
+          }
+        }
+
         // Punch animation logic
         if (this.player.keys.punch && !this.isPunching) {
           this.isPunching = true;
@@ -1500,6 +1695,31 @@
                   const punchDir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
                   npc.takeKnockback(punchDir, 15);
                   this.hasHitNPC = true;
+                }
+              });
+
+              // Meteor Hit Detection (Sphere vs AABB)
+              const punchAABB = new THREE.Box3(
+                new THREE.Vector3(-1, -1, -3), // Min (Camera Space)
+                new THREE.Vector3(1, 1, 0)     // Max (Camera Space)
+              );
+
+              this.meteors.forEach(meteor => {
+                // Transform Meteor Center to Camera Space
+                const localPos = meteor.mesh.position.clone().applyMatrix4(invCamMat);
+                // Meteor Radius = 5.0 (Core)
+
+                // Find closest point on AABB to Sphere Center
+                const closest = new THREE.Vector3().copy(localPos).clamp(punchAABB.min, punchAABB.max);
+                const distSq = localPos.distanceToSquared(closest);
+
+                if (distSq <= 25.0) { // Radius^2 (5*5)
+                  // Hit!
+                  const punchDir = new THREE.Vector3(0, 1, -1).normalize().applyQuaternion(cam.quaternion); // Upwards punch
+                  meteor.takeHit(punchDir, 100); // Send it flying!
+
+                  // Optional: Spawn small explosion or spark on punch?
+                  // For now just deflection is fine.
                 }
               });
             }
