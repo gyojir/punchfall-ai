@@ -337,6 +337,24 @@
 
         // Snap to ground
         this.mesh.position.y = getGroundHeight(this.mesh.position.x, this.mesh.position.z);
+
+        // --- Knockback Physics ---
+        if (this.velocity.lengthSq() > 0.01) {
+          const move = this.velocity.clone().multiplyScalar(delta);
+          this.mesh.position.add(move);
+
+          // Apply friction / decay
+          this.velocity.multiplyScalar(0.9);
+        } else {
+          this.velocity.set(0, 0, 0);
+        }
+      }
+
+      takeKnockback(dir, force = 10) {
+        // Impact velocity
+        this.velocity.copy(dir).normalize().multiplyScalar(force);
+        // Stun for a bit
+        this.waitTime = Math.max(this.waitTime, 0.5);
       }
 
       animateWalk(intensity, delta) {
@@ -621,6 +639,8 @@
         this.isPunching = false;
         this.punchTime = 0;
         this.punchDuration = 0.4; // seconds
+        this.hasHitNPC = false;
+        this.debugObjects = [];
 
         this.setupTopCamera();
 
@@ -1298,13 +1318,28 @@
             this.debugGroup.add(playerWire);
           }
 
+          this.debugObjects = [];
           this.objects.forEach(obj => {
             const wire = obj.getWireframe();
             if (wire) {
               wire.position.copy(obj.position);
+              if (obj.mesh) wire.quaternion.copy(obj.mesh.quaternion);
               this.debugGroup.add(wire);
+              this.debugObjects.push({ source: obj, wire: wire });
             }
           });
+
+          // Punch Hit Detection Debug
+          const punchDebugGroup = new THREE.Group();
+          this.punchDebugGroup = punchDebugGroup;
+          this.punchDebugGroup.visible = false;
+          this.debugGroup.add(punchDebugGroup);
+
+          // Rectangular hit area (Total: Width 2, Height 2, Depth 3)
+          const boxGeo = new THREE.BoxGeometry(2.0, 2.0, 3.0);
+          boxGeo.translate(0, 0, -1.5); // Offset to be in front
+          const boxWire = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo), new THREE.LineBasicMaterial({ color: 0xff00ff }));
+          punchDebugGroup.add(boxWire);
         }
       }
 
@@ -1391,6 +1426,7 @@
           if (this.punchTime > this.punchDuration) {
             this.isPunching = false;
             this.punchTime = 0;
+            this.hasHitNPC = false; // Reset hit flag
           } else {
             const p = this.punchTime / this.punchDuration;
             // Quick extension (0.0 to 0.3), slow retraction (0.3 to 1.0)
@@ -1408,6 +1444,65 @@
             punchRotZ = 0.8 * ease; // Fist twist
 
             punchCurlAlpha = ease; // Full clench at peak
+
+            // --- Hit Detection ---
+            // Trigger hit at peak extension (near 0.3-0.4 phase)
+            if (!this.hasHitNPC && p > 0.3 && p < 0.6) {
+              const cam = this.player.camera;
+              // Make inverse camera matrix
+              // camera.matrixWorld maps CameraLocal -> World
+              // inv maps World -> CameraLocal
+              // Note: matrixWorldInverse is usually updated by renderer, doing it manually to be safe
+              const invCamMat = cam.matrixWorld.clone().invert();
+
+              this.npcs.forEach(npc => {
+                if (!npc.collider || npc.collider.type !== 'box') return;
+
+                npc.mesh.updateMatrixWorld(); // Ensure matrix is up-to-date
+
+                // Collider dimensions
+                const sx = npc.collider.size.x / 2;
+                const sy = npc.collider.size.y / 2;
+                const sz = npc.collider.size.z / 2;
+                const ox = npc.collider.offset.x;
+                const oy = npc.collider.offset.y;
+                const oz = npc.collider.offset.z;
+
+                // 8 Corners of the NPC collider in Local Space
+                const corners = [
+                  new THREE.Vector3(ox + sx, oy + sy, oz + sz),
+                  new THREE.Vector3(ox + sx, oy + sy, oz - sz),
+                  new THREE.Vector3(ox + sx, oy - sy, oz + sz),
+                  new THREE.Vector3(ox + sx, oy - sy, oz - sz),
+                  new THREE.Vector3(ox - sx, oy + sy, oz + sz),
+                  new THREE.Vector3(ox - sx, oy + sy, oz - sz),
+                  new THREE.Vector3(ox - sx, oy - sy, oz + sz),
+                  new THREE.Vector3(ox - sx, oy - sy, oz - sz)
+                ];
+
+                let hit = false;
+                for (const c of corners) {
+                  // Transform to World then to Camera Local
+                  c.applyMatrix4(npc.mesh.matrixWorld);
+                  c.applyMatrix4(invCamMat);
+
+                  // Check if inside Punch Volume (Camera Space)
+                  // x: [-1, 1], y: [-1, 1], z: [-3, 0]
+                  if (c.x >= -1.0 && c.x <= 1.0 &&
+                    c.y >= -1.0 && c.y <= 1.0 &&
+                    c.z >= -3.0 && c.z <= 0.0) {
+                    hit = true;
+                    break;
+                  }
+                }
+
+                if (hit) {
+                  const punchDir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+                  npc.takeKnockback(punchDir, 15);
+                  this.hasHitNPC = true;
+                }
+              });
+            }
           }
         }
 
@@ -1477,6 +1572,22 @@
         // Sync Player Debug Mesh
         if (this.debugGroup.visible && this.playerDebugMesh) {
           this.playerDebugMesh.position.copy(this.player.camera.position);
+        }
+
+        // Sync World Objects Debug (including NPCs)
+        if (this.debugGroup.visible && this.debugObjects) {
+          this.debugObjects.forEach(d => {
+            d.wire.position.copy(d.source.position);
+            if (d.source.mesh) d.wire.quaternion.copy(d.source.mesh.quaternion);
+          });
+        }
+
+        // Sync Punch Debug
+        if (this.debugGroup.visible && this.punchDebugGroup) {
+          this.punchDebugGroup.position.copy(this.player.camera.position);
+          this.punchDebugGroup.quaternion.copy(this.player.camera.quaternion);
+          const p = (this.isPunching) ? this.punchTime / this.punchDuration : 0;
+          this.punchDebugGroup.visible = this.isPunching && p > 0.3 && p < 0.6;
         }
 
         // Render
