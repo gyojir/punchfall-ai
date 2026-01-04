@@ -25,9 +25,12 @@
     <div id="info-panel">
       <div id="fps-counter">FPS: 0</div>
       <div id="position-info">位置: (0, 0, 0)</div>
+      <div id="npc-count">住民: 0</div>
     </div>
     <!-- 隕石レーダーHUD -->
     <div id="meteor-radar"></div>
+    <!-- メッセージログ -->
+    <div id="message-log"></div>
   </div>
 
   <!-- ローディング画面 -->
@@ -38,6 +41,15 @@
         <div class="loading-progress"></div>
       </div>
       <p>ワールドを生成中...</p>
+    </div>
+  </div>
+
+  <!-- ゲームオーバー画面 -->
+  <div id="gameover-screen" style="display: none;">
+    <div class="gameover-content">
+      <h1>GAME OVER</h1>
+      <p>全ての住民が失われました...</p>
+      <button onclick="location.reload()">リトライ</button>
     </div>
   </div>
 
@@ -208,12 +220,17 @@
 
     class NPC extends WorldObject {
       static faceTexture = null;
+      static nameList = ["Alice", "Bob", "Charlie", "Dave", "Eve", "Frank", "Grace", "Heidi", "Ivan", "Judy", "Mallory", "Niaj", "Oscar", "Peggy", "Sybil", "Trent", "Victor", "Walter", "Zoe", "Max", "Sam", "Tom", "Lily", "Rose", "Jack", "Jill", "Ken", "Ryu", "Sakura"];
 
-      constructor(scene, position, skinColor = 0xffe0bd) {
+      constructor(scene, position, name, skinColor = 0xffe0bd) {
+        if (!name) {
+          name = NPC.nameList[Math.floor(Math.random() * NPC.nameList.length)];
+        }
         const group = new THREE.Group();
         const collider = new BoxCollider(new THREE.Vector3(0.6, 1.8, 0.4), new THREE.Vector3(0, 0.9, 0));
 
         super(group, collider);
+        this.name = name;
         this.scene = scene;
 
         // Humanoid model
@@ -308,6 +325,13 @@
         this.waitTime = 0;
         this.walkPhase = 0;
         this.changeDirTimer = 0;
+        this.isDead = false;
+      }
+
+      die() {
+        if (this.isDead) return;
+        this.isDead = true;
+        this.scene.remove(this.mesh);
       }
 
       getWireframe() {
@@ -361,12 +385,22 @@
             this.walkPhase += delta * 8;
             this.animateWalk(1, delta);
 
-            // Rotate body to face move direction (in local space)
-            // Get move direction in local space
-            const localMoveDir = this.moveDir.clone().applyQuaternion(this.mesh.quaternion.clone().invert());
-            const targetRot = Math.atan2(localMoveDir.x, localMoveDir.z);
-            // Apply local Y rotation - we need to rotate around local up axis
-            // For simplicity, just skip complex rotation for now
+            // Rotate body to face move direction
+            // Get the forward direction in world space (local Z transformed by mesh quaternion)
+            const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.mesh.quaternion);
+
+            // Calculate angle between current forward and move direction on tangent plane
+            const cross = new THREE.Vector3().crossVectors(forward, this.moveDir);
+            const dot = forward.dot(this.moveDir);
+            const angle = Math.atan2(cross.dot(upVec), dot);
+
+            // Smoothly rotate towards target direction
+            if (Math.abs(angle) > 0.01) {
+              const rotSpeed = 5 * delta;
+              const rotAngle = Math.sign(angle) * Math.min(Math.abs(angle), rotSpeed);
+              const rotQuat = new THREE.Quaternion().setFromAxisAngle(upVec, rotAngle);
+              this.mesh.quaternion.premultiply(rotQuat);
+            }
           }
         }
 
@@ -1844,6 +1878,7 @@
         if (t >= this.lastTime + 1000) {
           const fps = Math.round((this.frames * 1000) / (t - this.lastTime));
           document.getElementById('fps-counter').textContent = `FPS: ${fps} `;
+          document.getElementById('npc-count').textContent = `住民: ${this.npcs.length}`;
           this.frames = 0; this.lastTime = t;
         }
       }
@@ -1943,11 +1978,58 @@
         for (let i = this.meteors.length - 1; i >= 0; i--) {
           const m = this.meteors[i];
           m.update(delta, (x, z) => this.player.getGroundHeight(x, z));
+
+          // Check collision with NPCs
+          for (let j = this.npcs.length - 1; j >= 0; j--) {
+            const npc = this.npcs[j];
+            if (npc.isDead) continue;
+
+            const dist = m.mesh.position.distanceTo(npc.mesh.position);
+            const hitRadius = 5 + 0.9; // Meteor radius (5) + NPC approximate radius (0.9)
+
+            if (dist < hitRadius) {
+              // NPC dies
+              this.addMessage(`${npc.name}が死んでしまった！`);
+
+              // Nearby NPC reaction
+              const witness = this.npcs.find(n => n !== npc && !n.isDead && n.mesh.position.distanceTo(npc.mesh.position) < 30);
+              if (witness) {
+                // Random tragedy lines
+                const lines = [
+                  `なんで死んでしまったの${npc.name}...`,
+                  `${npc.name}ー！！`,
+                  `いやあああ！${npc.name}が...`,
+                  `嘘だろ...${npc.name}...`
+                ];
+                const line = lines[Math.floor(Math.random() * lines.length)];
+                this.addMessage(`${witness.name}: ${line}`);
+              }
+
+              npc.die();
+              this.npcs.splice(j, 1);
+              // Also remove from objects array
+              const objIdx = this.objects.indexOf(npc);
+              if (objIdx !== -1) this.objects.splice(objIdx, 1);
+
+              // Meteor explodes
+              m.isDead = true;
+              break;
+            }
+          }
+
           if (m.isDead) {
             // Trigger explosion at meteor position
-            this.explosions.push(new Explosion(this.scene, m.mesh.position));
+            this.explosions.push(new Explosion(this.scene, m.mesh.position.clone()));
+            m.dispose();
             this.meteors.splice(i, 1);
           }
+        }
+
+        // Check for game over (all NPCs dead)
+        if (this.npcs.length === 0 && !this.isGameOver) {
+          this.isGameOver = true;
+          document.exitPointerLock();
+          document.getElementById('gameover-screen').style.display = 'flex';
         }
 
         // Update explosions
@@ -2309,6 +2391,32 @@
 
           radarContainer.appendChild(indicator);
         });
+      }
+
+      addMessage(text) {
+        const log = document.getElementById('message-log');
+        if (!log) return;
+
+        const item = document.createElement('div');
+        item.className = 'message-item';
+        item.textContent = text;
+        log.appendChild(item);
+
+        // Limit number of messages
+        while (log.children.length > 7) {
+          log.removeChild(log.children[0]);
+        }
+
+        // Auto remove
+        setTimeout(() => {
+          if (item.parentNode) {
+            item.style.opacity = '0';
+            item.style.transform = 'translateX(-20px)';
+            setTimeout(() => {
+              if (item.parentNode) item.parentNode.removeChild(item);
+            }, 500);
+          }
+        }, 5000);
       }
     }
 
