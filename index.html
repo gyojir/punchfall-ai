@@ -444,7 +444,7 @@
 
         this.velocity = new THREE.Vector3();
         this.onGround = false;
-        this.canJump = false;
+        this.jumpBuffer = 0;
 
         // Spherical Gravity Setup
         // We create a "PlayerWrapper" that aligns with the planet surface.
@@ -458,6 +458,8 @@
 
         // Control State
         this.keys = { forward: false, backward: false, left: false, right: false, jump: false, sprint: false, punch: false };
+        this.lastJumpPressTime = 0;
+        this.triggerFastFall = false;
 
         // Camera rotation (Pitch/Yaw relative to Wrapper)
         this.camPitch = 0;
@@ -482,7 +484,7 @@
             this.camPitch -= e.movementY * sensitivity;
 
             // Clamp Pitch
-            this.camPitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, this.camPitch));
+            this.camPitch = Math.max(-Math.PI / 2 + 0.1, Math.min(Math.PI / 2 - 0.1, this.camPitch));
           }
         });
 
@@ -495,12 +497,23 @@
       }
 
       onKeyDown(e) {
+        if (e.repeat) return;
         switch (e.code) {
           case 'KeyW': this.keys.forward = true; break;
           case 'KeyS': this.keys.backward = true; break;
           case 'KeyA': this.keys.left = true; break;
           case 'KeyD': this.keys.right = true; break;
-          case 'Space': this.keys.jump = true; break;
+          case 'Space':
+            const now = performance.now();
+            if (!this.onGround && now - this.lastJumpPressTime < 300) {
+              this.triggerFastFall = true;
+              this.jumpBuffer = 0; // Don't buffer jump if fast falling
+            } else {
+              this.jumpBuffer = 0.2; // Buffer 200ms
+            }
+            this.lastJumpPressTime = now;
+            this.keys.jump = true; // Keep for other logic if needed
+            break;
           case 'ShiftLeft': this.keys.sprint = true; break;
           case 'KeyQ': this.keys.punch = true; break; // Punch key
         }
@@ -540,15 +553,6 @@
         this.wrapper.quaternion.premultiply(alignQuat);
 
         // 2. Physics & Gravity
-        // Gravity pulls DOWN relative to the wrapper (which is aligned to visual up)
-        // Actually, we are applying forces in Local Space of the Player Wrapper?
-        // No, let's keep velocity in World Space for proper falling?
-        // OR: Keep movement local to the surface.
-
-        // Let's use simpler logic: 
-        // Move along the "tangent" plane defined by upVec.
-        // Apply Gravity towards center.
-
         const speed = this.keys.sprint ? Config.playerSpeed * Config.sprintMultiplier : Config.playerSpeed;
 
         // Input Vector (Local to Camera/Player)
@@ -570,6 +574,13 @@
 
         // Apply Gravity (Towards Center)
         const gravityDir = pos.clone().normalize().negate();
+
+        // Fast Fall
+        if (this.triggerFastFall && !this.onGround) {
+          this.velocity.addScaledVector(gravityDir, 30.0); // Boost down
+          this.triggerFastFall = false;
+        }
+
         this.velocity.addScaledVector(gravityDir, Config.gravity * delta);
 
         // Ground Collision (Spherical)
@@ -598,12 +609,15 @@
         }
 
         // Jump
-        if (this.onGround && this.keys.jump && this.canJump) {
-          // Jump UP (Surface Normal)
-          this.velocity.addScaledVector(upVec, Config.jumpForce);
+        if (this.jumpBuffer > 0) this.jumpBuffer -= delta;
+
+        if (this.onGround && this.jumpBuffer > 0) {
+          // Jump in direction of Normal (Up)
+          const jumpDir = pos.clone().normalize();
+          this.velocity.addScaledVector(jumpDir, Config.jumpForce);
           this.onGround = false;
+          this.jumpBuffer = 0;
         }
-        if (!this.keys.jump) this.canJump = true; // reset
 
         // Apply Velocity
         this.wrapper.position.addScaledVector(this.velocity, delta);
@@ -1092,10 +1106,11 @@
         this.player = new Player(this.camera, document.body, this.scene);
 
         // Punch state
-        this.isPunching = false;
-        this.punchTime = 0;
+        this.punchState = {
+          right: { active: false, time: 0, hasHit: false },
+          left: { active: false, time: 0, hasHit: false }
+        };
         this.punchDuration = 0.4; // seconds
-        this.hasHitNPC = false;
         this.debugObjects = [];
         this.meteors = [];
         this.explosions = []; // Store active explosions
@@ -1979,6 +1994,19 @@
           const m = this.meteors[i];
           m.update(delta, (x, z) => this.player.getGroundHeight(x, z));
 
+          // Check collision with Player
+          if (!this.isGameOver) {
+            const playerDist = m.mesh.position.distanceTo(this.player.wrapper.position);
+            if (playerDist < 6.0) { // Meteor radius (5) + Player radius (1.0)
+              this.isGameOver = true;
+              document.exitPointerLock();
+              const goScreen = document.getElementById('gameover-screen');
+              goScreen.querySelector('p').textContent = "隕石に当たってしまった...";
+              goScreen.style.display = 'flex';
+              m.isDead = true;
+            }
+          }
+
           // Check collision with NPCs
           for (let j = this.npcs.length - 1; j >= 0; j--) {
             const npc = this.npcs[j];
@@ -2045,187 +2073,172 @@
         this.updateMeteorRadar();
 
         // Punch animation logic
-        if (this.player.keys.punch && !this.isPunching) {
-          this.isPunching = true;
-          this.punchTime = 0;
+        // Punch Trigger Logic
+        if (this.player.keys.punch) {
+          const right = this.punchState.right;
+          const left = this.punchState.left;
+
+          if (!right.active && !left.active) {
+            right.active = true; right.time = 0; right.hasHit = false;
+          } else if (right.active && !left.active) {
+            left.active = true; left.time = 0; left.hasHit = false;
+          } else if (!right.active && left.active) {
+            right.active = true; right.time = 0; right.hasHit = false;
+          }
           this.player.keys.punch = false;
         }
 
-        let punchZOffset = 0;
-        let punchXOffset = 0;
-        let punchYOffset = 0;
-        let punchRotY = 0;
-        let punchRotZ = 0;
-        let punchCurlAlpha = 0;
+        const cv = {
+          right: { x: 0, y: 0, z: 0, rotY: 0, rotZ: 0, curl: 0 },
+          left: { x: 0, y: 0, z: 0, rotY: 0, rotZ: 0, curl: 0 }
+        };
 
-        if (this.isPunching) {
-          this.punchTime += delta;
-          if (this.punchTime > this.punchDuration) {
-            this.isPunching = false;
-            this.punchTime = 0;
-            this.hasHitNPC = false; // Reset hit flag
-          } else {
-            const p = this.punchTime / this.punchDuration;
-            // Quick extension (0.0 to 0.3), slow retraction (0.3 to 1.0)
-            const stage = p < 0.3 ? p / 0.3 : 1.0 - (p - 0.3) / 0.7;
-            const ease = stage * (2 - stage); // Simple ease out
+        ['right', 'left'].forEach(side => {
+          const state = this.punchState[side];
+          if (!state.active) return;
 
-            punchZOffset = -0.4 * ease;
-            // Arc motion: outward then inward swing
-            punchXOffset = -0.1 * Math.sin(p * Math.PI);
-            // Slight vertical lift
-            punchYOffset = 0.05 * Math.sin(p * Math.PI);
-
-            // Rotation: Swing inward and twist fist
-            punchRotY = -0.4 * ease;
-            punchRotZ = 0.8 * ease; // Fist twist
-
-            punchCurlAlpha = ease; // Full clench at peak
-
-            // --- Hit Detection ---
-            // Trigger hit at peak extension (near 0.3-0.4 phase)
-            if (!this.hasHitNPC && p > 0.3 && p < 0.6) {
-              const cam = this.player.camera;
-              // Make inverse camera matrix
-              // camera.matrixWorld maps CameraLocal -> World
-              // inv maps World -> CameraLocal
-              // Note: matrixWorldInverse is usually updated by renderer, doing it manually to be safe
-              const invCamMat = cam.matrixWorld.clone().invert();
-
-              this.npcs.forEach(npc => {
-                if (!npc.collider || npc.collider.type !== 'box') return;
-
-                npc.mesh.updateMatrixWorld(); // Ensure matrix is up-to-date
-
-                // Collider dimensions
-                const sx = npc.collider.size.x / 2;
-                const sy = npc.collider.size.y / 2;
-                const sz = npc.collider.size.z / 2;
-                const ox = npc.collider.offset.x;
-                const oy = npc.collider.offset.y;
-                const oz = npc.collider.offset.z;
-
-                // 8 Corners of the NPC collider in Local Space
-                const corners = [
-                  new THREE.Vector3(ox + sx, oy + sy, oz + sz),
-                  new THREE.Vector3(ox + sx, oy + sy, oz - sz),
-                  new THREE.Vector3(ox + sx, oy - sy, oz + sz),
-                  new THREE.Vector3(ox + sx, oy - sy, oz - sz),
-                  new THREE.Vector3(ox - sx, oy + sy, oz + sz),
-                  new THREE.Vector3(ox - sx, oy + sy, oz - sz),
-                  new THREE.Vector3(ox - sx, oy - sy, oz + sz),
-                  new THREE.Vector3(ox - sx, oy - sy, oz - sz)
-                ];
-
-                let hit = false;
-                for (const c of corners) {
-                  // Transform to World then to Camera Local
-                  c.applyMatrix4(npc.mesh.matrixWorld);
-                  c.applyMatrix4(invCamMat);
-
-                  // Check if inside Punch Volume (Camera Space)
-                  // x: [-1, 1], y: [-1, 1], z: [-3, 0]
-                  if (c.x >= -1.0 && c.x <= 1.0 &&
-                    c.y >= -1.0 && c.y <= 1.0 &&
-                    c.z >= -3.0 && c.z <= 0.0) {
-                    hit = true;
-                    break;
-                  }
-                }
-
-                if (hit) {
-                  const punchDir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
-                  npc.takeKnockback(punchDir, 15);
-                  this.hasHitNPC = true;
-                }
-              });
-
-              // Meteor Hit Detection (Sphere vs AABB)
-              const punchAABB = new THREE.Box3(
-                new THREE.Vector3(-1, -1, -3), // Min (Camera Space)
-                new THREE.Vector3(1, 1, 0)     // Max (Camera Space)
-              );
-
-              this.meteors.forEach(meteor => {
-                // Transform Meteor Center to Camera Space
-                const localPos = meteor.mesh.position.clone().applyMatrix4(invCamMat);
-                // Meteor Radius = 5.0 (Core)
-
-                // Find closest point on AABB to Sphere Center
-                const closest = new THREE.Vector3().copy(localPos).clamp(punchAABB.min, punchAABB.max);
-                const distSq = localPos.distanceToSquared(closest);
-
-                if (distSq <= 25.0) { // Radius^2 (5*5)
-                  // Hit!
-                  const punchDir = new THREE.Vector3(0, 1, -1).normalize().applyQuaternion(cam.quaternion); // Upwards punch
-                  meteor.takeHit(punchDir, 100); // Send it flying!
-
-                  // Optional: Spawn small explosion or spark on punch?
-                  // For now just deflection is fine.
-                }
-              });
-            }
+          state.time += delta;
+          if (state.time > this.punchDuration) {
+            state.active = false;
+            return;
           }
-        }
 
-        // Hand bobbing animation
+          const p = state.time / this.punchDuration;
+          const stage = p < 0.3 ? p / 0.3 : (1.0 - (p - 0.3) / 0.7);
+          const ease = stage * stage * (3 - 2 * stage);
+          const dir = side === 'right' ? 1 : -1;
+
+          const vars = cv[side];
+          vars.z = -0.5 * ease;
+          vars.x = -0.1 * ease * dir;
+          vars.y = 0.05 * ease;
+          vars.rotY = -0.2 * ease * dir;
+          vars.rotZ = -0.1 * ease * dir;
+          vars.curl = ease;
+
+          // Collision Detection
+          if (!state.hasHit && p > 0.3 && p < 0.6) {
+            const cam = this.player.camera;
+            const invCamMat = cam.matrixWorld.clone().invert();
+
+            // NPC Hit
+            this.npcs.forEach(npc => {
+              if (npc.isDead || !npc.collider || npc.collider.type !== 'box') return;
+
+              npc.mesh.updateMatrixWorld();
+              const sx = npc.collider.size.x / 2;
+              const sy = npc.collider.size.y / 2;
+              const sz = npc.collider.size.z / 2;
+              const ox = npc.collider.offset.x;
+              const oy = npc.collider.offset.y;
+              const oz = npc.collider.offset.z;
+
+              const corners = [
+                new THREE.Vector3(ox + sx, oy + sy, oz + sz),
+                new THREE.Vector3(ox + sx, oy + sy, oz - sz),
+                new THREE.Vector3(ox + sx, oy - sy, oz + sz),
+                new THREE.Vector3(ox + sx, oy - sy, oz - sz),
+                new THREE.Vector3(ox - sx, oy + sy, oz + sz),
+                new THREE.Vector3(ox - sx, oy + sy, oz - sz),
+                new THREE.Vector3(ox - sx, oy - sy, oz + sz),
+                new THREE.Vector3(ox - sx, oy - sy, oz - sz)
+              ];
+
+              let hit = false;
+              // Punch Volume (Camera Space)
+              const minX = side === 'right' ? -0.2 : -1.0;
+              const maxX = side === 'right' ? 1.0 : 0.2;
+
+              for (const c of corners) {
+                c.applyMatrix4(npc.mesh.matrixWorld); // World
+                c.applyMatrix4(invCamMat); // Camera Local
+
+                if (c.x >= minX && c.x <= maxX &&
+                  c.y >= -1.0 && c.y <= 1.0 &&
+                  c.z >= -3.0 && c.z <= 0.0) {
+                  hit = true;
+                  break;
+                }
+              }
+
+              if (hit) {
+                const punchDir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+                npc.takeKnockback(punchDir, 15);
+                state.hasHit = true;
+                // this.addMessage(`${npc.name}にパンチ！`); // Optional
+              }
+            });
+
+            // Meteor Hit
+            this.meteors.forEach(meteor => {
+              if (meteor.isDeflected) return;
+              const localPos = meteor.mesh.position.clone().applyMatrix4(invCamMat);
+              const minX = side === 'right' ? -1 : -3;
+              const maxX = side === 'right' ? 3 : 1; // Generous
+
+              if (localPos.z > -5 && localPos.z < 1 &&
+                localPos.x > minX && localPos.x < maxX &&
+                Math.abs(localPos.y) < 2) {
+                const punchDir = new THREE.Vector3(0, 1, -1).normalize().applyQuaternion(cam.quaternion);
+                meteor.takeHit(punchDir, 100);
+                this.addMessage("ナイスパンチ！");
+                state.hasHit = true;
+              }
+            });
+          }
+        });
+
+        // Hand Animation Application
         if (this.rightHand && this.leftHand) {
           const isMoving = this.player.keys.forward || this.player.keys.backward ||
             this.player.keys.left || this.player.keys.right;
 
+          let bobY = 0, bobX = 0;
           if (isMoving && document.pointerLockElement) {
             const bobSpeed = this.player.keys.sprint ? 12 : 8;
             this.handBobPhase += delta * bobSpeed;
-
-            const bobY = Math.sin(this.handBobPhase) * 0.02;
-            const bobX = Math.cos(this.handBobPhase * 0.5) * 0.01;
-
-            this.rightHand.position.y = this.handBaseY + bobY + punchYOffset;
-            this.rightHand.position.x = 0.2 + bobX + punchXOffset;
-            this.rightHand.position.z = -0.35 + punchZOffset;
-
-            this.rightHand.rotation.set(0.4, 0.3 + punchRotY, Math.PI - 1.2 + punchRotZ);
-
-            this.leftHand.position.y = this.handBaseY - bobY; // Opposite phase
-            this.leftHand.position.x = -0.2 - bobX;
+            bobY = Math.sin(this.handBobPhase) * 0.02;
+            bobX = Math.cos(this.handBobPhase * 0.5) * 0.01;
           } else {
-            // Subtle idle sway
-            const idleSway = Math.sin(time * 1.5) * 0.005;
-            this.rightHand.position.y = this.handBaseY + idleSway + punchYOffset;
-            this.leftHand.position.y = this.handBaseY + idleSway;
-            this.rightHand.position.x = 0.2 + punchXOffset;
-            this.rightHand.position.z = -0.35 + punchZOffset;
-
-            this.rightHand.rotation.set(0.4, 0.3 + punchRotY, Math.PI - 1.2 + punchRotZ);
-
-            this.leftHand.position.x = -0.2;
+            // Idle sway
+            bobY = Math.sin(time * 1.5) * 0.005;
           }
 
-          // Finger curl animation
-          // Normal curl: small idle sway. Punch curl: forceful clench.
+          // Right Hand
+          this.rightHand.position.set(
+            0.2 + bobX + cv.right.x,
+            this.handBaseY + bobY + cv.right.y,
+            -0.35 + cv.right.z
+          );
+          this.rightHand.rotation.set(0.4, 0.3 + cv.right.rotY, Math.PI - 1.2 + cv.right.rotZ);
+
+          // Left Hand
+          this.leftHand.position.set(
+            -0.2 - bobX + cv.left.x,
+            this.handBaseY - (isMoving ? bobY : -bobY) + cv.left.y, // Phase
+            -0.35 + cv.left.z
+          );
+          this.leftHand.rotation.set(0.4, -0.3 + cv.left.rotY, Math.PI + 1.2 + cv.left.rotZ);
+
+          // Fingers
           const idleCurl = Math.sin(time * 2) * 0.15;
-          const fistCurl = Math.PI / 2.2; // Angle for a fist
+          const fistCurl = Math.PI / 2.2;
 
           [this.rightHand, this.leftHand].forEach(hand => {
-            const isRight = (hand === this.rightHand);
-            const fingerCurl = isRight ?
-              THREE.MathUtils.lerp(idleCurl, fistCurl, punchCurlAlpha) :
-              idleCurl;
+            const side = hand === this.rightHand ? 'right' : 'left';
+            const punchAlpha = cv[side].curl;
+            const finalCurl = THREE.MathUtils.lerp(idleCurl, fistCurl, punchAlpha);
 
             if (hand.fingers) {
               hand.fingers.forEach((finger, i) => {
-                finger.rotation.x = (finger.userData.baseRotX || 0) + fingerCurl + i * 0.02;
+                finger.rotation.x = (finger.userData.baseRotX || 0) + finalCurl + i * 0.02;
               });
             }
-            // Thumb animation using quaternions
             if (hand.thumb) {
               const curlQuat = new THREE.Quaternion();
-              // Thumb curls slightly differently for a fist
-              const finalThumbCurl = isRight ?
-                THREE.MathUtils.lerp(fingerCurl * 0.7, fistCurl * 0.8, punchCurlAlpha) :
-                fingerCurl * 0.7;
-
-              curlQuat.setFromAxisAngle(new THREE.Vector3(1, 0, 0), finalThumbCurl);
+              // Thumb adjustment
+              const thumbCurl = THREE.MathUtils.lerp(finalCurl * 0.7, fistCurl * 0.8, punchAlpha);
+              curlQuat.setFromAxisAngle(new THREE.Vector3(1, 0, 0), thumbCurl);
               hand.thumb.quaternion.copy(hand.thumb.userData.baseQuaternion).multiply(curlQuat);
             }
           });
