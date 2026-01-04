@@ -26,6 +26,8 @@
       <div id="fps-counter">FPS: 0</div>
       <div id="position-info">位置: (0, 0, 0)</div>
     </div>
+    <!-- 隕石レーダーHUD -->
+    <div id="meteor-radar"></div>
   </div>
 
   <!-- ローディング画面 -->
@@ -892,6 +894,7 @@
         this.mesh.lookAt(target);
 
         this.isDead = false;
+        this.isDeflected = false;
       }
 
       takeHit(dir, force) {
@@ -900,6 +903,8 @@
         // Spin randomly
         this.mesh.rotation.x = Math.random() * Math.PI;
         this.mesh.rotation.y = Math.random() * Math.PI;
+        // Mark as deflected (won't show on radar)
+        this.isDeflected = true;
       }
 
       update(delta, groundHeightFunc) {
@@ -1954,6 +1959,9 @@
           }
         }
 
+        // Update meteor radar HUD
+        this.updateMeteorRadar();
+
         // Punch animation logic
         if (this.player.keys.punch && !this.isPunching) {
           this.isPunching = true;
@@ -2187,21 +2195,120 @@
           }
         }
 
-        const mapSize = Math.min(window.innerWidth, window.innerHeight) * 0.3;
-        const mapMargin = 20;
-        this.renderer.setViewport(window.innerWidth - mapSize - mapMargin, mapMargin, mapSize, mapSize);
-        this.renderer.setScissor(window.innerWidth - mapSize - mapMargin, mapMargin, mapSize, mapSize);
+        // const mapSize = Math.min(window.innerWidth, window.innerHeight) * 0.3;
+        // const mapMargin = 20;
+        // this.renderer.setViewport(window.innerWidth - mapSize - mapMargin, mapMargin, mapSize, mapSize);
+        // this.renderer.setScissor(window.innerWidth - mapSize - mapMargin, mapMargin, mapSize, mapSize);
 
-        this.topCamera.position.set(this.camera.position.x, 50, this.camera.position.z);
-        this.topCamera.lookAt(this.camera.position.x, 0, this.camera.position.z);
+        // this.topCamera.position.set(this.camera.position.x, 50, this.camera.position.z);
+        // this.topCamera.lookAt(this.camera.position.x, 0, this.camera.position.z);
 
-        const frustumSize = 40;
-        this.topCamera.left = -frustumSize / 2; this.topCamera.right = frustumSize / 2;
-        this.topCamera.top = frustumSize / 2; this.topCamera.bottom = -frustumSize / 2;
-        this.topCamera.updateProjectionMatrix();
+        // const frustumSize = 40;
+        // this.topCamera.left = -frustumSize / 2; this.topCamera.right = frustumSize / 2;
+        // this.topCamera.top = frustumSize / 2; this.topCamera.bottom = -frustumSize / 2;
+        // this.topCamera.updateProjectionMatrix();
 
-        this.renderer.render(this.scene, this.topCamera);
-        this.renderer.setScissorTest(false);
+        // this.renderer.render(this.scene, this.topCamera);
+        // this.renderer.setScissorTest(false);
+      }
+
+      updateMeteorRadar() {
+        const radarContainer = document.getElementById('meteor-radar');
+        if (!radarContainer) return;
+
+        // Clear existing indicators
+        radarContainer.innerHTML = '';
+
+        if (this.meteors.length === 0) return;
+
+        const screenWidth = window.innerWidth;
+        const screenHeight = window.innerHeight;
+        const margin = 50; // Distance from screen edge
+
+        this.meteors.forEach((meteor, index) => {
+          // Skip deflected meteors
+          if (meteor.isDeflected) return;
+
+          const meteorPos = meteor.mesh.position.clone();
+
+          // Project meteor position to screen space
+          const screenPos = meteorPos.clone().project(this.camera);
+
+          // Convert from NDC (-1 to 1) to screen coordinates
+          const screenX = (screenPos.x + 1) / 2 * screenWidth;
+          const screenY = (-screenPos.y + 1) / 2 * screenHeight;
+
+          // Check if meteor is behind camera
+          const isBehind = screenPos.z > 1;
+
+          // Check if meteor is off-screen
+          const isOffScreen = screenX < 0 || screenX > screenWidth ||
+            screenY < 0 || screenY > screenHeight || isBehind;
+
+          if (!isOffScreen) return; // Don't show indicator for visible meteors
+
+          // Calculate direction from screen center to meteor
+          const centerX = screenWidth / 2;
+          const centerY = screenHeight / 2;
+
+          let dirX = screenX - centerX;
+          let dirY = screenY - centerY;
+
+          // If behind camera, flip direction
+          if (isBehind) {
+            dirX = -dirX;
+            dirY = -dirY;
+          }
+
+          // Normalize direction
+          const len = Math.sqrt(dirX * dirX + dirY * dirY);
+          if (len === 0) return;
+          dirX /= len;
+          dirY /= len;
+
+          // Calculate position on screen edge
+          let edgeX, edgeY;
+
+          // Find intersection with screen edge
+          const aspectRatio = screenWidth / screenHeight;
+          const absX = Math.abs(dirX);
+          const absY = Math.abs(dirY);
+
+          if (absX * screenHeight > absY * screenWidth) {
+            // Intersects left or right edge
+            edgeX = dirX > 0 ? screenWidth - margin : margin;
+            edgeY = centerY + dirY * (Math.abs(edgeX - centerX) / absX);
+          } else {
+            // Intersects top or bottom edge
+            edgeY = dirY > 0 ? screenHeight - margin : margin;
+            edgeX = centerX + dirX * (Math.abs(edgeY - centerY) / absY);
+          }
+
+          // Clamp to screen bounds
+          edgeX = Math.max(margin, Math.min(screenWidth - margin, edgeX));
+          edgeY = Math.max(margin, Math.min(screenHeight - margin, edgeY));
+
+          // Calculate rotation angle (arrow points towards meteor)
+          const angle = Math.atan2(dirY, dirX) * 180 / Math.PI + 90;
+
+          // Calculate distance for size class
+          const distance = this.player.wrapper.position.distanceTo(meteorPos);
+          let sizeClass = '';
+          if (distance < 100) {
+            sizeClass = 'close';
+          } else if (distance > 200) {
+            sizeClass = 'far';
+          }
+
+          // Create indicator element
+          const indicator = document.createElement('div');
+          indicator.className = `meteor-indicator ${sizeClass}`;
+          indicator.style.left = `${edgeX - 12}px`;
+          indicator.style.top = `${edgeY - 12}px`;
+          indicator.style.transform = `rotate(${angle}deg)`;
+
+          radarContainer.appendChild(indicator);
+        });
       }
     }
 

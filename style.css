@@ -176,3 +176,64 @@ canvas {
         opacity: 1;
     }
 }
+
+/* 隕石レーダーHUD */
+#meteor-radar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 15;
+}
+
+.meteor-indicator {
+    position: absolute;
+    width: 0;
+    height: 0;
+    border-left: 12px solid transparent;
+    border-right: 12px solid transparent;
+    border-bottom: 24px solid #ff6600;
+    filter: drop-shadow(0 0 8px #ff4400) drop-shadow(0 0 16px #ff2200);
+    animation: meteor-pulse 0.5s ease-in-out infinite;
+    transform-origin: center center;
+}
+
+.meteor-indicator::after {
+    content: '';
+    position: absolute;
+    top: 8px;
+    left: -6px;
+    width: 0;
+    height: 0;
+    border-left: 6px solid transparent;
+    border-right: 6px solid transparent;
+    border-bottom: 12px solid #ffaa00;
+}
+
+@keyframes meteor-pulse {
+    0%, 100% {
+        opacity: 0.8;
+        transform: scale(1);
+    }
+    50% {
+        opacity: 1;
+        transform: scale(1.1);
+    }
+}
+
+/* 距離に応じたサイズ変更用クラス */
+.meteor-indicator.close {
+    border-left-width: 16px;
+    border-right-width: 16px;
+    border-bottom-width: 32px;
+    filter: drop-shadow(0 0 12px #ff2200) drop-shadow(0 0 24px #ff0000);
+}
+
+.meteor-indicator.far {
+    border-left-width: 8px;
+    border-right-width: 8px;
+    border-bottom-width: 16px;
+    opacity: 0.6;
+}
