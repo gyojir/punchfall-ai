@@ -310,37 +310,96 @@ canvas {
     position: absolute;
     width: 0;
     height: 0;
-    border-left: 12px solid transparent;
-    border-right: 12px solid transparent;
-    border-bottom: 24px solid #ff6600;
-    filter: drop-shadow(0 0 8px #ff4400) drop-shadow(0 0 16px #ff2200);
-    animation: meteor-pulse 0.5s ease-in-out infinite;
-    transform-origin: center center;
+    border-style: solid;
+    transform-origin: 50% 50%;
+    z-index: 16;
+    opacity: 0.8;
+    filter: drop-shadow(0 0 5px rgba(255, 100, 50, 0.8));
+    animation: indicator-pulse 1s infinite alternate;
 }
 
-.meteor-indicator::after {
-    content: '';
-    position: absolute;
-    top: 8px;
-    left: -6px;
-    width: 0;
-    height: 0;
-    border-left: 6px solid transparent;
-    border-right: 6px solid transparent;
-    border-bottom: 12px solid #ffaa00;
-}
-
-@keyframes meteor-pulse {
-
-    0%,
-    100% {
-        opacity: 0.8;
+@keyframes indicator-pulse {
+    from {
         transform: scale(1);
+        filter: drop-shadow(0 0 5px rgba(255, 100, 50, 0.5));
     }
 
-    50% {
+    to {
+        transform: scale(1.2);
+        filter: drop-shadow(0 0 10px rgba(255, 50, 0, 1.0));
+    }
+}
+
+/* Chat Bubbles */
+#chat-container {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 18;
+    overflow: hidden;
+}
+
+.chat-bubble {
+    position: absolute;
+    background: #ffffff;
+    color: #333;
+    padding: 10px 18px;
+    border-radius: 20px;
+    font-size: 16px;
+    font-weight: bold;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+    white-space: nowrap;
+    transform: translate(-50%, -100%);
+    opacity: 0;
+    transition: opacity 0.2s, transform 0.2s;
+    pointer-events: none;
+    border: 2px solid #333;
+}
+
+.chat-bubble::after {
+    /* Tail */
+    content: '';
+    position: absolute;
+    bottom: -8px;
+    left: 50%;
+    transform: translateX(-50%);
+    border-width: 8px 8px 0;
+    border-style: solid;
+    border-color: #333 transparent transparent transparent;
+}
+
+.chat-bubble::before {
+    /* Inner Tail */
+    content: '';
+    position: absolute;
+    bottom: -5px;
+    left: 50%;
+    transform: translateX(-50%);
+    border-width: 7px 7px 0;
+    border-style: solid;
+    border-color: #fff transparent transparent transparent;
+    z-index: 1;
+}
+
+.chat-bubble.visible {
+    opacity: 1;
+    transform: translate(-50%, -120%);
+    /* Move up slightly */
+    animation: bubble-pop 0.4s cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards;
+}
+
+@keyframes bubble-pop {
+    0% {
+        transform: translate(-50%, -80%) scale(0.5);
+        opacity: 0;
+    }
+
+    100% {
+        transform: translate(-50%, -120%) scale(1);
         opacity: 1;
-        transform: scale(1.1);
     }
 }
 
@@ -349,6 +408,7 @@ canvas {
     border-left-width: 16px;
     border-right-width: 16px;
     border-bottom-width: 32px;
+    border-color: transparent transparent #ff2200 transparent;
     filter: drop-shadow(0 0 12px #ff2200) drop-shadow(0 0 24px #ff0000);
 }
 
@@ -356,5 +416,14 @@ canvas {
     border-left-width: 8px;
     border-right-width: 8px;
     border-bottom-width: 16px;
+    border-color: transparent transparent #ff8844 transparent;
     opacity: 0.6;
+}
+
+.meteor-indicator.very-far {
+    border-left-width: 6px;
+    border-right-width: 6px;
+    border-bottom-width: 10px;
+    border-color: transparent transparent #ffcc88 transparent;
+    opacity: 0.4;
 }

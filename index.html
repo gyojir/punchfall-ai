@@ -31,6 +31,8 @@
     <div id="meteor-radar"></div>
     <!-- メッセージログ -->
     <div id="message-log"></div>
+    <!-- チャットバブルコンテナ -->
+    <div id="chat-container"></div>
   </div>
 
   <!-- ローディング画面 -->
@@ -328,10 +330,26 @@
         this.isDead = false;
       }
 
+      say(text) {
+        if (!this.bubble) {
+          this.bubble = document.createElement('div');
+          this.bubble.className = 'chat-bubble';
+          const container = document.getElementById('chat-container');
+          if (container) container.appendChild(this.bubble);
+        }
+        this.bubble.textContent = text;
+        this.bubble.classList.add('visible');
+        this.bubbleTimer = 2.5;
+      }
+
       die() {
         if (this.isDead) return;
         this.isDead = true;
         this.scene.remove(this.mesh);
+        if (this.bubble) {
+          this.bubble.remove();
+          this.bubble = null;
+        }
       }
 
       getWireframe() {
@@ -344,7 +362,7 @@
         return this.wireframe;
       }
 
-      update(delta, groundHeightFunc) {
+      update(delta, camera) {
         const pos = this.mesh.position.clone();
         const upVec = pos.clone().normalize();
 
@@ -386,15 +404,11 @@
             this.animateWalk(1, delta);
 
             // Rotate body to face move direction
-            // Get the forward direction in world space (local Z transformed by mesh quaternion)
             const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.mesh.quaternion);
-
-            // Calculate angle between current forward and move direction on tangent plane
             const cross = new THREE.Vector3().crossVectors(forward, this.moveDir);
             const dot = forward.dot(this.moveDir);
             const angle = Math.atan2(cross.dot(upVec), dot);
 
-            // Smoothly rotate towards target direction
             if (Math.abs(angle) > 0.01) {
               const rotSpeed = 5 * delta;
               const rotAngle = Math.sign(angle) * Math.min(Math.abs(angle), rotSpeed);
@@ -418,11 +432,45 @@
             this.velocity.addScaledVector(gravityDir, -radialSpeed);
           }
         }
+
+        // Bubble Update
+        if (this.bubble) {
+          this.bubbleTimer -= delta;
+
+          if (this.bubbleTimer <= 0) {
+            this.bubble.classList.remove('visible');
+          }
+
+          if (this.bubbleTimer > -1.0) { // Update for 1 sec after expiration (covers fade out)
+            // Project to screen
+            const camPos = new THREE.Vector3();
+            const camDir = new THREE.Vector3();
+            camera.getWorldPosition(camPos);
+            camera.getWorldDirection(camDir);
+
+            const headPos = this.mesh.position.clone().add(upVec.clone().multiplyScalar(2.2));
+            const toNPC = headPos.clone().sub(camPos).normalize();
+
+            if (toNPC.dot(camDir) > 0.2) { // Allow some wide angle
+              headPos.project(camera);
+              const x = (headPos.x * 0.5 + 0.5) * window.innerWidth;
+              const y = (-(headPos.y * 0.5) + 0.5) * window.innerHeight;
+              this.bubble.style.left = `${x}px`;
+              this.bubble.style.top = `${y}px`;
+              if (this.bubble.style.opacity === '0') this.bubble.style.opacity = ''; // Restore if occluded previously
+            } else {
+              this.bubble.style.opacity = '0';
+            }
+          }
+        }
       }
 
       takeKnockback(dir, force = 10) {
         this.velocity.copy(dir).normalize().multiplyScalar(force);
         this.waitTime = Math.max(this.waitTime, 0.5);
+
+        const msgs = ["痛っ！", "やめて！", "なにするの！", "うぅ...", "ひどい！", "暴力反対！", "Help!"];
+        this.say(msgs[Math.floor(Math.random() * msgs.length)]);
       }
 
       animateWalk(intensity, delta) {
@@ -474,6 +522,7 @@
 
         // Mouse Look
         document.addEventListener('click', () => {
+          if (window.game && window.game.isGameOver) return;
           this.domElement.requestPointerLock();
         });
 
@@ -1946,10 +1995,13 @@
           this.grassMaterial.userData.shader.uniforms.time.value = time;
         }
 
-        // Update NPCs
-        this.npcs.forEach(npc => npc.update(delta, (x, z) => this.player.getGroundHeight(x, z)));
-
         this.player.update(delta, this.objects);
+        // Update Wrapper (Parent) Matrix World to ensure Camera (Child) is correct
+        this.player.wrapper.updateMatrixWorld(true);
+        this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert();
+
+        // Update NPCs
+        this.npcs.forEach(npc => npc.update(delta, this.camera));
 
         // Update Debug Objects Transforms
         if (this.debugGroup && this.debugGroup.visible && this.debugObjects) {
