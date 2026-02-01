@@ -33,6 +33,15 @@
     <div id="message-log"></div>
     <!-- チャットバブルコンテナ -->
     <div id="chat-container"></div>
+    <!-- HP Bars Container -->
+    <div id="health-bar-container"></div>
+    <!-- Player Status -->
+    <div id="player-status">
+      <div class="hp-label">HP</div>
+      <div class="hp-bar-frame">
+        <div id="player-hp-fill" class="hp-fill" style="width: 100%;"></div>
+      </div>
+    </div>
   </div>
 
   <!-- ローディング画面 -->
@@ -233,7 +242,18 @@
 
         super(group, collider);
         this.name = name;
+        this.role = 'civilian'; // Default role
         this.scene = scene;
+
+        // HP System
+        this.hp = 100;
+        this.maxHp = 100;
+        this.hpBar = document.createElement('div');
+        this.hpBar.className = 'world-hp-bar';
+        this.hpBar.innerHTML = '<div class="world-hp-fill"></div>';
+        // Append to container
+        const hpContainer = document.getElementById('health-bar-container');
+        if (hpContainer) hpContainer.appendChild(this.hpBar);
 
         // Humanoid model
         const bodyMat = new THREE.MeshStandardMaterial({ color: 0x3366ff });
@@ -350,6 +370,62 @@
           this.bubble.remove();
           this.bubble = null;
         }
+        if (this.hpBar) {
+          this.hpBar.remove();
+          this.hpBar = null;
+        }
+      }
+
+      takeDamage(amount) {
+        if (this.isDead) return;
+        this.hp -= amount;
+
+        if (this.hpBar) {
+          const pct = Math.max(0, (this.hp / this.maxHp) * 100);
+          this.hpBar.querySelector('.world-hp-fill').style.width = `${pct}%`;
+          this.hpBar.classList.add('damaged');
+        }
+
+        if (this.hp <= 0) {
+          this.hp = 0;
+          // Die logic must be synced with Game loop logic
+          // We set isDead=true here, Game loop should perform splicing
+          this.die();
+        }
+      }
+
+      updateHpBar(camera) {
+        if (!this.hpBar) return;
+
+        if (this.hp >= this.maxHp && !this.hpBar.classList.contains('damaged')) {
+          this.hpBar.style.opacity = '0';
+          return;
+        }
+
+        const camPos = new THREE.Vector3();
+        const camDir = new THREE.Vector3();
+        camera.getWorldPosition(camPos);
+        camera.getWorldDirection(camDir);
+
+        // Correct spherical Up vector
+        const upVec = this.mesh.position.clone().normalize();
+        // 2.0m is approx head top
+        const headTop = this.mesh.position.clone().add(upVec.multiplyScalar(2.0));
+
+        const toTarget = headTop.clone().sub(camPos).normalize();
+
+        if (toTarget.dot(camDir) > 0.2) {
+          headTop.project(camera);
+          const x = (headTop.x * 0.5 + 0.5) * window.innerWidth;
+          const y = (-(headTop.y * 0.5) + 0.5) * window.innerHeight;
+
+          this.hpBar.style.left = `${x}px`;
+          // Constant Screen Offset: 40px above headTop screen position to ensure clear visibility
+          this.hpBar.style.top = `${y - 40}px`;
+          this.hpBar.style.opacity = '1';
+        } else {
+          this.hpBar.style.opacity = '0';
+        }
       }
 
       getWireframe() {
@@ -362,7 +438,7 @@
         return this.wireframe;
       }
 
-      update(delta, camera) {
+      update(delta, camera, player, agents) {
         const pos = this.mesh.position.clone();
         const upVec = pos.clone().normalize();
 
@@ -463,6 +539,34 @@
             }
           }
         }
+
+        // Generic Separation Logic
+        if (agents) {
+          const separationRadius = 1.8;
+          const separationForce = 3.0; // Moderate force
+          const separation = new THREE.Vector3();
+          let count = 0;
+
+          agents.forEach(other => {
+            if (other === this || other.isDead) return;
+            // Simple distance check
+            const dist = this.mesh.position.distanceTo(other.mesh.position);
+            if (dist < separationRadius) {
+              const pushDir = this.mesh.position.clone().sub(other.mesh.position).normalize();
+              // Scale by distance (closer = stronger push)
+              const strength = (separationRadius - dist) / separationRadius;
+              separation.add(pushDir.multiplyScalar(strength));
+              count++;
+            }
+          });
+
+          if (count > 0) {
+            separation.divideScalar(count).normalize().multiplyScalar(separationForce);
+            this.velocity.addScaledVector(separation, delta * 4.0);
+          }
+        }
+
+        this.updateHpBar(camera);
       }
 
       takeKnockback(dir, force = 10) {
@@ -482,6 +586,192 @@
       }
     }
 
+    class Alien extends NPC {
+      constructor(scene, position) {
+        super(scene, position, "Alien", 0x224422); // Dark Green
+        this.role = 'enemy';
+        this.moveSpeed = 7.0; // Faster
+
+        // Alien HP
+        this.hp = 150;
+        this.maxHp = 150;
+        if (this.hpBar) this.hpBar.classList.add('alien');
+
+        // Resize collider for bug shape
+        this.collider = new BoxCollider(new THREE.Vector3(1.0, 0.8, 1.0), new THREE.Vector3(0, 0.4, 0));
+
+        // 1. Clear Humanoid Parts
+        while (this.mesh.children.length > 0) {
+          this.mesh.remove(this.mesh.children[0]);
+        }
+
+        // 2. Build Bug Body
+        const mat = new THREE.MeshStandardMaterial({ color: 0x1a331a, roughness: 0.6 });
+        const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+
+        // Thorax/Abdomen
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.5, 0.9), mat);
+        body.position.y = 0.5;
+        body.castShadow = true;
+
+        this.model = new THREE.Group();
+        this.mesh.add(this.model);
+
+        this.model.add(body);
+
+        // Head
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), mat);
+        head.position.set(0, 0.6, 0.6);
+        head.castShadow = true;
+        this.model.add(head);
+
+        // Eyes
+        const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), eyeMat);
+        eyeL.position.set(0.15, 0.7, 0.8);
+        this.model.add(eyeL);
+        const eyeR = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), eyeMat);
+        eyeR.position.set(-0.15, 0.7, 0.8);
+        this.model.add(eyeR);
+
+        // Legs
+        this.legs = [];
+        const legMat = new THREE.MeshStandardMaterial({ color: 0x0f1f0f });
+        const legGeo = new THREE.BoxGeometry(0.8, 0.08, 0.08);
+
+        // 6 Legs positions
+        const legPositions = [
+          { x: -0.2, z: 0.2, side: -1 }, // L Front
+          { x: -0.2, z: 0, side: -1 }, // L Mid
+          { x: -0.2, z: -0.2, side: -1 }, // L Back
+          { x: 0.2, z: 0.2, side: 1 },  // R Front
+          { x: 0.2, z: 0, side: 1 },  // R Mid
+          { x: 0.2, z: -0.2, side: 1 },  // R Back
+        ];
+
+        legPositions.forEach((pos, i) => {
+          const pivot = new THREE.Group();
+          pivot.position.set(pos.x, 0.5, pos.z);
+
+          // Leg segment
+          const leg = new THREE.Mesh(legGeo, legMat);
+          leg.position.x = pos.side * 0.4;
+          leg.rotation.z = -pos.side * 0.5;
+          leg.castShadow = true;
+
+          pivot.add(leg);
+          this.model.add(pivot);
+          this.legs.push({ pivot, side: pos.side, index: i });
+        });
+      }
+
+      update(delta, camera, player, agents) {
+        if (this.attackTimer === undefined) this.attackTimer = 0;
+        if (this.attackTimer > 0) this.attackTimer -= delta;
+
+        let target = null;
+        let minDist = 60; // range
+
+        // Check Player
+        if (player) {
+          const d = this.mesh.position.distanceTo(player.wrapper.position);
+          if (d < minDist) {
+            target = player;
+            minDist = d;
+          }
+        }
+
+        // Check Civilian Agents (Generic)
+        if (agents) {
+          agents.forEach(agent => {
+            if (agent.isDead || agent.role !== 'civilian') return;
+            const d = this.mesh.position.distanceTo(agent.mesh.position);
+            if (d < minDist) {
+              target = agent;
+              minDist = d;
+            }
+          });
+        }
+
+        if (target && this.velocity.lengthSq() < 0.5) { // Grounded
+          const targetPos = target.wrapper ? target.wrapper.position : target.mesh.position;
+          const upVec = this.mesh.position.clone().normalize();
+          const toTarget = targetPos.clone().sub(this.mesh.position);
+          const tangent = toTarget.sub(upVec.multiplyScalar(toTarget.dot(upVec))).normalize();
+
+          this.moveDir.copy(tangent);
+          this.changeDirTimer = 0.5;
+          this.waitTime = 0;
+
+          if (minDist < 3.0 && this.attackTimer <= 0) {
+            this.attackTimer = 1.0;
+            this.hasDealtDamage = false; // Reset damage flag
+          }
+        }
+
+        // Alien Attack Animation Logic
+        if (this.attackTimer > 0) {
+          const t = this.attackTimer; // Goes from 1.0 down to 0.0
+
+          if (t > 0.4) {
+            // Windup (1.0 -> 0.4): Lean back (Pitch Up)
+            // Smoothly interpolate to -0.6 rad (-35 deg)
+            // Phase 0 to 1
+            const windupPhase = (1.0 - t) / 0.6;
+            this.model.rotation.x = -0.6 * Math.sin(windupPhase * Math.PI * 0.5);
+          } else {
+            // Strike (0.4 -> 0.0)
+            if (!this.hasDealtDamage) {
+              // Trigger Damage & Lunge ONCE
+              if (target && target.takeDamage) target.takeDamage(10);
+              this.velocity.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(this.mesh.quaternion), 8.0);
+              this.velocity.addScaledVector(this.moveDir, 10.0); // Forward lunge
+              this.hasDealtDamage = true;
+
+              // Visual Snap
+              this.model.rotation.x = 0.5; // Bite down
+            }
+
+            // Recovery: Return to 0
+            // t goes 0.4 -> 0.0
+            const recoveryPhase = 1.0 - (t / 0.4); // 0 to 1
+            this.model.rotation.x = 0.5 * (1.0 - recoveryPhase);
+          }
+        } else {
+          // Idle / Walking
+          // Ensure rotation resets if interrupted, or normal walking
+          if (this.model.rotation.x !== 0) {
+            this.model.rotation.x *= 0.9; // Decay
+            if (Math.abs(this.model.rotation.x) < 0.01) this.model.rotation.x = 0;
+          }
+        }
+
+        // Separation Logic (Avoid other aliens)
+        super.update(delta, camera, player, agents);
+      }
+
+      animateWalk(intensity, delta) {
+        const t = this.walkPhase * 2.0;
+
+        this.legs.forEach(leg => {
+          const isGroup1 = (leg.index === 0 || leg.index === 4 || leg.index === 2);
+          const phase = isGroup1 ? 0 : Math.PI;
+          const lift = Math.sin(t + phase);
+          const stride = Math.cos(t + phase);
+
+          leg.pivot.rotation.y = stride * 0.5 * intensity;
+          const baseZ = 0;
+          const liftAmt = (lift > 0 ? lift : 0) * 0.6 * intensity;
+          leg.pivot.rotation.z = baseZ - (leg.side * liftAmt);
+        });
+      }
+
+      takeKnockback(dir, force = 15) {
+        super.takeKnockback(dir, force);
+        const msgs = ["GYAAA!", "SHAAA!", "KIIII!", "GROGGH!"];
+        this.say(msgs[Math.floor(Math.random() * msgs.length)]);
+      }
+    }
+
     class Player extends WorldObject {
       constructor(camera, domElement, scene) {
         // Player is a Capsule: Radius 0.5, Height 1.8.
@@ -489,6 +779,10 @@
         this.camera = camera;
         this.domElement = domElement;
         this.scene = scene; // Need scene to add wrapper
+
+        // Player HP
+        this.hp = 100;
+        this.maxHp = 100;
 
         this.velocity = new THREE.Vector3();
         this.onGround = false;
@@ -587,6 +881,25 @@
           this.wireframe = new THREE.Mesh(geo, mat);
         }
         return this.wireframe; // Positioned manually in animate
+      }
+
+      takeDamage(amount) {
+        if (window.game && window.game.isGameOver) return;
+        this.hp -= amount;
+        const pct = Math.max(0, (this.hp / this.maxHp) * 100);
+        const bar = document.getElementById('player-hp-fill');
+        if (bar) bar.style.width = `${pct}%`;
+
+        if (this.hp <= 0) {
+          this.hp = 0;
+          window.game.isGameOver = true;
+          document.exitPointerLock();
+          const go = document.getElementById('gameover-screen');
+          if (go) {
+            go.querySelector('p').textContent = "エイリアンにやられた...";
+            go.style.display = 'flex';
+          }
+        }
       }
 
       update(delta, objects) {
@@ -1135,7 +1448,7 @@
 
         this.clock = new THREE.Clock();
         this.objects = [];
-        this.npcs = [];
+        this.agents = []; // Unified list for NPCs, Aliens, etc.
 
         // Planet Ground
         const groundGeo = new THREE.SphereGeometry(Config.planetRadius, 128, 128);
@@ -1284,7 +1597,7 @@
 
           const pos = new THREE.Vector3(x, y, z);
           const npc = new NPC(this.scene, pos);
-          this.npcs.push(npc);
+          this.agents.push(npc);
           this.objects.push(npc);
         }
 
@@ -1292,7 +1605,7 @@
         for (let i = 0; i < 15; i++) {
           const pos = this.getRandomSurfacePosition();
           const npc = new NPC(this.scene, pos);
-          this.npcs.push(npc);
+          this.agents.push(npc);
           this.objects.push(npc);
         }
       }
@@ -1713,7 +2026,7 @@
 
           const npc = new NPC(this.scene, position);
           npc.body.material.color.setHex(skinColors[Math.floor(Math.random() * skinColors.length)]);
-          this.npcs.push(npc);
+          this.agents.push(npc);
           this.objects.push(npc);
         }
       }
@@ -1942,7 +2255,8 @@
         if (t >= this.lastTime + 1000) {
           const fps = Math.round((this.frames * 1000) / (t - this.lastTime));
           document.getElementById('fps-counter').textContent = `FPS: ${fps} `;
-          document.getElementById('npc-count').textContent = `住民: ${this.npcs.length}`;
+          const civCount = this.agents.filter(a => a.role === 'civilian').length;
+          document.getElementById('npc-count').textContent = `住民: ${civCount}`;
           this.frames = 0; this.lastTime = t;
         }
       }
@@ -1996,12 +2310,19 @@
         }
 
         this.player.update(delta, this.objects);
-        // Update Wrapper (Parent) Matrix World to ensure Camera (Child) is correct
-        this.player.wrapper.updateMatrixWorld(true);
-        this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert();
+        // Update agents
+        this.agents.forEach(agent => agent.update(delta, this.camera, this.player, this.agents));
 
-        // Update NPCs
-        this.npcs.forEach(npc => npc.update(delta, this.camera));
+        // Cleanup Dead Agents (Unified)
+        for (let i = this.agents.length - 1; i >= 0; i--) {
+          if (this.agents[i].isDead) {
+            const agent = this.agents[i];
+            this.agents.splice(i, 1);
+            // Also remove from objects array if present
+            const objIdx = this.objects.indexOf(agent);
+            if (objIdx !== -1) this.objects.splice(objIdx, 1);
+          }
+        }
 
         // Update Debug Objects Transforms
         if (this.debugGroup && this.debugGroup.visible && this.debugObjects) {
@@ -2059,39 +2380,53 @@
             }
           }
 
-          // Check collision with NPCs
-          for (let j = this.npcs.length - 1; j >= 0; j--) {
-            const npc = this.npcs[j];
-            if (npc.isDead) continue;
+          // Check collision with Agents (NPCs)
+          // Filter for civilians for meteor death logic? 
+          // Or all agents? Let's say meteors kill civilians.
+          // Aliens might be immune or also die. Let's make it kill anyone.
+          for (let j = this.agents.length - 1; j >= 0; j--) {
+            const agent = this.agents[j];
+            if (agent.isDead || agent.role !== 'civilian') continue;
 
-            const dist = m.mesh.position.distanceTo(npc.mesh.position);
-            const hitRadius = 5 + 0.9; // Meteor radius (5) + NPC approximate radius (0.9)
+            const dist = m.mesh.position.distanceTo(agent.mesh.position);
+            const hitRadius = 5 + 0.9; // Meteor radius (5) + Agent approximate radius (0.9)
 
             if (dist < hitRadius) {
-              // NPC dies
-              this.addMessage(`${npc.name}が死んでしまった！`);
+              // Agent dies
+              this.addMessage(`${agent.name}が死んでしまった！`);
 
-              // Nearby NPC reaction
-              const witness = this.npcs.find(n => n !== npc && !n.isDead && n.mesh.position.distanceTo(npc.mesh.position) < 30);
+              // Nearby Agent reaction
+              const witness = this.agents.find(n => n !== agent && !n.isDead && n.role === 'civilian' && n.mesh.position.distanceTo(agent.mesh.position) < 30);
               if (witness) {
                 // Random tragedy lines
                 const lines = [
-                  `なんで死んでしまったの${npc.name}...`,
-                  `${npc.name}ー！！`,
-                  `いやあああ！${npc.name}が...`,
-                  `嘘だろ...${npc.name}...`
+                  `なんで死んでしまったの${agent.name}...`,
+                  `${agent.name}ー！！`,
+                  `いやあああ！${agent.name}が...`,
+                  `嘘だろ...${agent.name}...`
                 ];
                 const line = lines[Math.floor(Math.random() * lines.length)];
                 this.addMessage(`${witness.name}: ${line}`);
               }
 
-              npc.die();
-              this.npcs.splice(j, 1);
-              // Also remove from objects array
-              const objIdx = this.objects.indexOf(npc);
-              if (objIdx !== -1) this.objects.splice(objIdx, 1);
+              agent.die();
+              // Removal handled by animate loop
 
               // Meteor explodes
+              m.isDead = true;
+              break;
+            }
+          }
+
+          // Alien Collision (Meteor vs Alien)
+          // Also check enemies?
+          for (let j = this.agents.length - 1; j >= 0; j--) {
+            const agent = this.agents[j];
+            if (agent.isDead || agent.role !== 'enemy') continue;
+
+            const dist = m.mesh.position.distanceTo(agent.mesh.position);
+            if (dist < 6.0) {
+              agent.die();
               m.isDead = true;
               break;
             }
@@ -2100,13 +2435,26 @@
           if (m.isDead) {
             // Trigger explosion at meteor position
             this.explosions.push(new Explosion(this.scene, m.mesh.position.clone()));
+
+            // Spawn Alien (if not hitting player/NPC? No, always spawn on break)
+            // But if hit player/NPC, maybe it broke on them?
+            // "When falls to ground" suggests ground hit.
+            // But checking 'hit ground' via isDead is ambiguous.
+            // Simply: If meteor breaks, Alien appears.
+            const alienCount = this.agents.filter(a => a.role === 'enemy').length;
+            if (alienCount < 15) {
+              const alien = new Alien(this.scene, m.mesh.position.clone());
+              this.agents.push(alien);
+            }
+
             m.dispose();
             this.meteors.splice(i, 1);
           }
         }
 
-        // Check for game over (all NPCs dead)
-        if (this.npcs.length === 0 && !this.isGameOver) {
+        // Check for game over (all Civilian Agents dead)
+        const livingCivilians = this.agents.filter(a => a.role === 'civilian' && !a.isDead).length;
+        if (livingCivilians === 0 && !this.isGameOver) {
           this.isGameOver = true;
           document.exitPointerLock();
           document.getElementById('gameover-screen').style.display = 'flex';
@@ -2173,17 +2521,17 @@
             const cam = this.player.camera;
             const invCamMat = cam.matrixWorld.clone().invert();
 
-            // NPC Hit
-            this.npcs.forEach(npc => {
-              if (npc.isDead || !npc.collider || npc.collider.type !== 'box') return;
+            // NPC & Alien Hit
+            this.agents.forEach(agent => {
+              if (agent.isDead || !agent.collider || agent.collider.type !== 'box') return;
 
-              npc.mesh.updateMatrixWorld();
-              const sx = npc.collider.size.x / 2;
-              const sy = npc.collider.size.y / 2;
-              const sz = npc.collider.size.z / 2;
-              const ox = npc.collider.offset.x;
-              const oy = npc.collider.offset.y;
-              const oz = npc.collider.offset.z;
+              agent.mesh.updateMatrixWorld();
+              const sx = agent.collider.size.x / 2;
+              const sy = agent.collider.size.y / 2;
+              const sz = agent.collider.size.z / 2;
+              const ox = agent.collider.offset.x;
+              const oy = agent.collider.offset.y;
+              const oz = agent.collider.offset.z;
 
               const corners = [
                 new THREE.Vector3(ox + sx, oy + sy, oz + sz),
@@ -2202,7 +2550,7 @@
               const maxX = side === 'right' ? 1.0 : 0.2;
 
               for (const c of corners) {
-                c.applyMatrix4(npc.mesh.matrixWorld); // World
+                c.applyMatrix4(agent.mesh.matrixWorld); // World
                 c.applyMatrix4(invCamMat); // Camera Local
 
                 if (c.x >= minX && c.x <= maxX &&
@@ -2215,9 +2563,10 @@
 
               if (hit) {
                 const punchDir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
-                npc.takeKnockback(punchDir, 15);
+                agent.takeKnockback(punchDir, 15);
+                if (agent.takeDamage) agent.takeDamage(25);
                 state.hasHit = true;
-                // this.addMessage(`${npc.name}にパンチ！`); // Optional
+                // this.addMessage(`${agent.name}にパンチ！`); // Optional
               }
             });
 
