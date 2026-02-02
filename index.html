@@ -42,6 +42,9 @@
         <div id="player-hp-fill" class="hp-fill" style="width: 100%;"></div>
       </div>
     </div>
+    <div id="debug-indicator"
+      style="display: none; position: absolute; top: 10px; right: 10px; color: red; font-weight: bold; font-family: monospace; font-size: 20px;">
+      DEBUG CAMERA</div>
   </div>
 
   <!-- ローディング画面 -->
@@ -237,10 +240,25 @@
         if (!name) {
           name = NPC.nameList[Math.floor(Math.random() * NPC.nameList.length)];
         }
-        const group = new THREE.Group();
+        const group = new THREE.Group(); // Visual Mesh Group
+
+        // Collider
         const collider = new BoxCollider(new THREE.Vector3(0.6, 1.8, 0.4), new THREE.Vector3(0, 0.9, 0));
 
+        // Note: We pass 'group' as the visual mesh to WorldObject, but we manage it via wrapper
         super(group, collider);
+
+        // Wrapper for Physics/World Position (similar to Player)
+        // Must be created AFTER super() call
+        this.wrapper = new THREE.Group();
+        this.wrapper.position.copy(position);
+
+        // Override base class position to point to wrapper (world position) instead of mesh (local)
+        this.position = this.wrapper.position;
+
+        this.wrapper.add(group); // Add visual mesh to wrapper
+        this.mesh.position.set(0, 0, 0); // Reset visual mesh local calc
+
         this.name = name;
         this.role = 'civilian'; // Default role
         this.scene = scene;
@@ -332,18 +350,17 @@
         this.rightArmPivot.add(rightArm);
         group.add(this.rightArmPivot);
 
-        group.position.copy(position);
-
-        // Align to sphere surface
+        // Align wrapper to sphere surface
         const up = position.clone().normalize();
-        group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+        this.wrapper.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
 
-        this.scene.add(group);
+        this.scene.add(this.wrapper); // Add wrapper to scene, NOT mesh group directly
 
         // AI State
         this.velocity = new THREE.Vector3();
         this.moveDir = new THREE.Vector3(1, 0, 0);
         this.moveSpeed = 2;
+        this.rotSpeed = 5.0; // Default rotation speed
         this.waitTime = 0;
         this.walkPhase = 0;
         this.changeDirTimer = 0;
@@ -365,7 +382,7 @@
       die() {
         if (this.isDead) return;
         this.isDead = true;
-        this.scene.remove(this.mesh);
+        this.scene.remove(this.wrapper); // Remove wrapper from scene
         if (this.bubble) {
           this.bubble.remove();
           this.bubble = null;
@@ -407,10 +424,10 @@
         camera.getWorldPosition(camPos);
         camera.getWorldDirection(camDir);
 
-        // Correct spherical Up vector
-        const upVec = this.mesh.position.clone().normalize();
+        // Correct spherical Up vector - Use wrapper position (world position)
+        const upVec = this.wrapper.position.clone().normalize();
         // 2.0m is approx head top
-        const headTop = this.mesh.position.clone().add(upVec.multiplyScalar(2.0));
+        const headTop = this.wrapper.position.clone().add(upVec.multiplyScalar(2.0));
 
         const toTarget = headTop.clone().sub(camPos).normalize();
 
@@ -439,16 +456,16 @@
       }
 
       update(delta, camera, player, agents) {
-        const pos = this.mesh.position.clone();
+        const pos = this.wrapper.position.clone();
         const upVec = pos.clone().normalize();
 
-        // 1. Align to Surface
+        // 1. Align Wrapper to Surface
         const targetQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), upVec);
-        this.mesh.quaternion.slerp(targetQuat, 0.1);
+        this.wrapper.quaternion.slerp(targetQuat, 0.1);
 
-        // 2. Knockback Physics
+        // 2. Knockback Physics (World Space)
         if (this.velocity.lengthSq() > 0.01) {
-          this.mesh.position.addScaledVector(this.velocity, delta);
+          this.wrapper.position.addScaledVector(this.velocity, delta);
           this.velocity.multiplyScalar(0.9);
         } else {
           this.velocity.set(0, 0, 0);
@@ -463,9 +480,9 @@
           this.changeDirTimer -= delta;
           if (this.changeDirTimer <= 0) {
             this.changeDirTimer = 2 + Math.random() * 3;
-            // Random tangent direction
+            // Random tangent direction (World Space)
             const randVec = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5);
-            // Project onto tangent plane
+            // Project onto tangent plane defined by upVec
             this.moveDir = randVec.sub(upVec.clone().multiplyScalar(randVec.dot(upVec))).normalize();
 
             // Random wait chance
@@ -475,21 +492,33 @@
           }
 
           if (this.velocity.length() < 0.5) {
-            this.mesh.position.addScaledVector(this.moveDir, this.moveSpeed * delta);
+            this.wrapper.position.addScaledVector(this.moveDir, this.moveSpeed * delta);
             this.walkPhase += delta * 8;
             this.animateWalk(1, delta);
 
-            // Rotate body to face move direction
-            const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.mesh.quaternion);
-            const cross = new THREE.Vector3().crossVectors(forward, this.moveDir);
-            const dot = forward.dot(this.moveDir);
-            const angle = Math.atan2(cross.dot(upVec), dot);
+            // Rotate MESH to face direction (Local Space)
+            // Use faceDir if available (for facing target), otherwise use moveDir
+            const worldFaceDir = this.faceDir || this.moveDir;
+
+            // Convert World faceDir to Local Space relative to wrapper
+            const invWrapperQuat = this.wrapper.quaternion.clone().invert();
+            const localFaceDir = worldFaceDir.clone().applyQuaternion(invWrapperQuat);
+            localFaceDir.y = 0; // Flatten on local floor
+            if (localFaceDir.lengthSq() > 0.0001) localFaceDir.normalize();
+
+            // Local Forward is Z (0,0,1)
+            const localForward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.mesh.quaternion);
+
+            // Calculate angle around Local Y (0,1,0)
+            const cross = new THREE.Vector3().crossVectors(localForward, localFaceDir);
+            const dot = localForward.dot(localFaceDir);
+            const angle = Math.atan2(cross.y, dot);
 
             if (Math.abs(angle) > 0.01) {
-              const rotSpeed = 5 * delta;
+              const rotSpeed = this.rotSpeed * delta;
               const rotAngle = Math.sign(angle) * Math.min(Math.abs(angle), rotSpeed);
-              const rotQuat = new THREE.Quaternion().setFromAxisAngle(upVec, rotAngle);
-              this.mesh.quaternion.premultiply(rotQuat);
+              const rotQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotAngle);
+              this.mesh.quaternion.premultiply(rotQuat).normalize();
             }
           }
         }
@@ -498,10 +527,10 @@
         const gravityDir = upVec.clone().negate();
         this.velocity.addScaledVector(gravityDir, Config.gravity * delta);
 
-        const dist = this.mesh.position.length();
+        const dist = this.wrapper.position.length();
         const groundR = Config.planetRadius;
         if (dist < groundR) {
-          this.mesh.position.copy(pos.normalize().multiplyScalar(groundR));
+          this.wrapper.position.copy(pos.normalize().multiplyScalar(groundR));
           // Kill radial velocity
           const radialSpeed = this.velocity.dot(gravityDir);
           if (radialSpeed > 0) {
@@ -517,23 +546,24 @@
             this.bubble.classList.remove('visible');
           }
 
-          if (this.bubbleTimer > -1.0) { // Update for 1 sec after expiration (covers fade out)
+          if (this.bubbleTimer > -1.0) {
             // Project to screen
             const camPos = new THREE.Vector3();
             const camDir = new THREE.Vector3();
             camera.getWorldPosition(camPos);
             camera.getWorldDirection(camDir);
 
-            const headPos = this.mesh.position.clone().add(upVec.clone().multiplyScalar(2.2));
+            // Use wrapper position for head calculation
+            const headPos = this.wrapper.position.clone().add(upVec.clone().multiplyScalar(2.2));
             const toNPC = headPos.clone().sub(camPos).normalize();
 
-            if (toNPC.dot(camDir) > 0.2) { // Allow some wide angle
+            if (toNPC.dot(camDir) > 0.2) {
               headPos.project(camera);
               const x = (headPos.x * 0.5 + 0.5) * window.innerWidth;
               const y = (-(headPos.y * 0.5) + 0.5) * window.innerHeight;
               this.bubble.style.left = `${x}px`;
               this.bubble.style.top = `${y}px`;
-              if (this.bubble.style.opacity === '0') this.bubble.style.opacity = ''; // Restore if occluded previously
+              if (this.bubble.style.opacity === '0') this.bubble.style.opacity = '';
             } else {
               this.bubble.style.opacity = '0';
             }
@@ -549,11 +579,14 @@
 
           agents.forEach(other => {
             if (other === this || other.isDead) return;
-            // Simple distance check
-            const dist = this.mesh.position.distanceTo(other.mesh.position);
+            // Use wrapper position for distance
+            // other.wrapper might not exist if other is Alien and not updated, but Alien inherits NPC so it should have wrapper.
+            // But verify safe access: (other.wrapper ? other.wrapper.position : other.mesh.position)
+            const otherPos = other.wrapper ? other.wrapper.position : other.mesh.position;
+            const dist = this.wrapper.position.distanceTo(otherPos);
+
             if (dist < separationRadius) {
-              const pushDir = this.mesh.position.clone().sub(other.mesh.position).normalize();
-              // Scale by distance (closer = stronger push)
+              const pushDir = this.wrapper.position.clone().sub(otherPos).normalize();
               const strength = (separationRadius - dist) / separationRadius;
               separation.add(pushDir.multiplyScalar(strength));
               count++;
@@ -591,6 +624,7 @@
         super(scene, position, "Alien", 0x224422); // Dark Green
         this.role = 'enemy';
         this.moveSpeed = 7.0; // Faster
+        this.rotSpeed = 10.0; // Faster rotation
 
         // Alien HP
         this.hp = 150;
@@ -673,7 +707,8 @@
 
         // Check Player
         if (player) {
-          const d = this.mesh.position.distanceTo(player.wrapper.position);
+          const playerPos = player.wrapper ? player.wrapper.position : player.mesh.position;
+          const d = this.wrapper.position.distanceTo(playerPos);
           if (d < minDist) {
             target = player;
             minDist = d;
@@ -684,7 +719,8 @@
         if (agents) {
           agents.forEach(agent => {
             if (agent.isDead || agent.role !== 'civilian') return;
-            const d = this.mesh.position.distanceTo(agent.mesh.position);
+            const agentPos = agent.wrapper ? agent.wrapper.position : agent.mesh.position;
+            const d = this.wrapper.position.distanceTo(agentPos);
             if (d < minDist) {
               target = agent;
               minDist = d;
@@ -692,17 +728,37 @@
           });
         }
 
-        if (target && this.velocity.lengthSq() < 0.5) { // Grounded
+        // Only update direction if NOT attacking
+        if (target && this.velocity.lengthSq() < 0.5 && this.attackTimer <= 0) { // Grounded and not attacking
           const targetPos = target.wrapper ? target.wrapper.position : target.mesh.position;
-          const upVec = this.mesh.position.clone().normalize();
-          const toTarget = targetPos.clone().sub(this.mesh.position);
+          const upVec = this.wrapper.position.clone().normalize();
+          const toTarget = targetPos.clone().sub(this.wrapper.position);
           const tangent = toTarget.sub(upVec.multiplyScalar(toTarget.dot(upVec))).normalize();
 
-          this.moveDir.copy(tangent);
-          this.changeDirTimer = 0.5;
-          this.waitTime = 0;
+          // Always face target direction (separate from movement direction)
+          this.faceDir = tangent.clone();
 
-          if (minDist < 3.0 && this.attackTimer <= 0) {
+          // Maintain attack distance
+          const stopDist = 3.0; // Stop approaching at this distance
+
+          if (minDist > stopDist) {
+            // Approach target (move toward target, face target)
+            this.moveDir.copy(tangent);
+            this.changeDirTimer = 0.5;
+            this.waitTime = 0;
+          } else if (minDist < 2.5) {
+            // Too close, back up slightly (move away but still face target)
+            this.moveDir.copy(tangent.clone().negate());
+            this.changeDirTimer = 0.5;
+            this.waitTime = 0;
+          } else {
+            // In attack range, face target but don't move
+            this.moveDir.set(0, 0, 0);
+            this.waitTime = 0.1; // Brief pause
+          }
+
+          // Attack when in range (3-5 units)
+          if (minDist > 2.5 && minDist < 5.0) {
             this.attackTimer = 1.0;
             this.hasDealtDamage = false; // Reset damage flag
           }
@@ -714,17 +770,67 @@
 
           if (t > 0.4) {
             // Windup (1.0 -> 0.4): Lean back (Pitch Up)
-            // Smoothly interpolate to -0.6 rad (-35 deg)
             // Phase 0 to 1
             const windupPhase = (1.0 - t) / 0.6;
             this.model.rotation.x = -0.6 * Math.sin(windupPhase * Math.PI * 0.5);
           } else {
             // Strike (0.4 -> 0.0)
             if (!this.hasDealtDamage) {
-              // Trigger Damage & Lunge ONCE
-              if (target && target.takeDamage) target.takeDamage(10);
-              this.velocity.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(this.mesh.quaternion), 8.0);
-              this.velocity.addScaledVector(this.moveDir, 10.0); // Forward lunge
+              // Proper box-based attack hitbox collision
+              // Attack box: 2.5 units forward, 1.5 units wide, 1.5 units tall
+              let canHit = false;
+              if (target) {
+                const alienPos = this.wrapper.position.clone();
+                const upVec = alienPos.clone().normalize();
+                const forward = this.moveDir.clone().normalize();
+                const right = new THREE.Vector3().crossVectors(upVec, forward).normalize();
+
+                // Attack box center: 1.5 units in front of alien
+                const attackCenter = alienPos.clone().addScaledVector(forward, 1.5);
+
+                // Get target position
+                const targetPos = target.wrapper ? target.wrapper.position : target.mesh.position;
+
+                // Transform target position to attack box local space
+                const toTarget = targetPos.clone().sub(attackCenter);
+
+                // Project onto local axes
+                const localForward = toTarget.dot(forward);
+                const localRight = toTarget.dot(right);
+                const localUp = toTarget.dot(upVec);
+
+                // Attack box half-extents: 1.25 forward, 1.0 side, 1.0 up/down
+                const hitboxForward = 1.25;
+                const hitboxSide = 1.0;
+                const hitboxUp = 1.0;
+
+                // Check if target center is within attack box
+                if (Math.abs(localForward) < hitboxForward &&
+                  Math.abs(localRight) < hitboxSide &&
+                  Math.abs(localUp) < hitboxUp) {
+                  canHit = true;
+                }
+
+                // Also check if target has a collider and expand check
+                if (!canHit && target.collider && target.collider.type === 'box') {
+                  const tc = target.collider;
+                  const expandedForward = hitboxForward + tc.size.z / 2;
+                  const expandedSide = hitboxSide + tc.size.x / 2;
+                  const expandedUp = hitboxUp + tc.size.y / 2;
+
+                  if (Math.abs(localForward) < expandedForward &&
+                    Math.abs(localRight) < expandedSide &&
+                    Math.abs(localUp) < expandedUp) {
+                    canHit = true;
+                  }
+                }
+              }
+
+              // Trigger Damage & Lunge ONCE (only if within hitbox)
+              if (canHit && target && target.takeDamage) target.takeDamage(10);
+              const upVec = this.wrapper.position.clone().normalize();
+              this.velocity.addScaledVector(upVec, 8.0); // Jump Up (World Space)
+              this.velocity.addScaledVector(this.moveDir, 10.0); // Forward lunge (World Space)
               this.hasDealtDamage = true;
 
               // Visual Snap
@@ -745,7 +851,7 @@
           }
         }
 
-        // Separation Logic (Avoid other aliens)
+        // Separation Logic (Avoid other aliens) - Delegate to super
         super.update(delta, camera, player, agents);
       }
 
@@ -807,6 +913,18 @@
         this.camPitch = 0;
         this.camYaw = 0;
 
+        this.controlsEnabled = true;
+
+        // Player Body Mesh (Visible only in Debug)
+        const bodyGeo = new THREE.CapsuleGeometry(0.5, 1.8 - 1.0, 4, 8); // radius 0.5, length 0.8
+        // Capsule total height = length + 2*radius = 0.8 + 1.0 = 1.8
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x0088ff });
+        this.bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
+        this.bodyMesh.position.y = 0.9; // Center at 0.9 (feet at 0)
+        this.bodyMesh.castShadow = true;
+        this.bodyMesh.visible = false;
+        this.wrapper.add(this.bodyMesh);
+
         this.initControls();
       }
 
@@ -821,6 +939,7 @@
         });
 
         document.addEventListener('mousemove', (e) => {
+          if (!this.controlsEnabled) return;
           if (document.pointerLockElement === this.domElement) {
             const sensitivity = 0.002;
             this.camYaw -= e.movementX * sensitivity;
@@ -833,6 +952,7 @@
 
         // Left Click for Punch (only when pointer is locked)
         document.addEventListener('mousedown', (e) => {
+          if (!this.controlsEnabled) return;
           if (document.pointerLockElement === this.domElement && e.button === 0) {
             this.keys.punch = true;
           }
@@ -859,6 +979,23 @@
             break;
           case 'ShiftLeft': this.keys.sprint = true; break;
           case 'KeyQ': this.keys.punch = true; break; // Punch key
+          case 'F8':
+            this.isDebugCamera = !this.isDebugCamera;
+            const indicator = document.getElementById('debug-indicator');
+            if (indicator) indicator.style.display = this.isDebugCamera ? 'block' : 'none';
+
+            if (this.isDebugCamera) {
+              // Enter Debug: Save cam pos (usually 0,0,0 local)
+              this.savedCamPos = this.camera.position.clone();
+              this.velocity.set(0, 0, 0); // Stop player body
+              if (this.bodyMesh) this.bodyMesh.visible = true;
+            } else {
+              // Exit Debug: Restore cam pos
+              if (this.savedCamPos) this.camera.position.copy(this.savedCamPos);
+              else this.camera.position.set(0, 0, 0);
+              if (this.bodyMesh) this.bodyMesh.visible = false;
+            }
+            break;
         }
       }
 
@@ -915,74 +1052,77 @@
         this.wrapper.quaternion.premultiply(alignQuat);
 
         // 2. Physics & Gravity
-        const speed = this.keys.sprint ? Config.playerSpeed * Config.sprintMultiplier : Config.playerSpeed;
+        if (!this.isDebugCamera) {
+          // --- Normal Physics ---
+          const speed = this.keys.sprint ? Config.playerSpeed * Config.sprintMultiplier : Config.playerSpeed;
 
-        // Input Vector (Local to Camera/Player)
-        const input = new THREE.Vector3();
-        if (this.keys.forward) input.z -= 1;
-        if (this.keys.backward) input.z += 1;
-        if (this.keys.left) input.x -= 1;
-        if (this.keys.right) input.x += 1;
-        input.normalize();
+          // Input Vector (Local to Camera/Player)
+          const input = new THREE.Vector3();
+          if (this.keys.forward) input.z -= 1;
+          if (this.keys.backward) input.z += 1;
+          if (this.keys.left) input.x -= 1;
+          if (this.keys.right) input.x += 1;
+          input.normalize();
 
-        // Rotate Input by Camera Yaw (Player rotation around local Y)
-        input.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.camYaw);
+          // Rotate Input by Camera Yaw (Player rotation around local Y)
+          input.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.camYaw);
 
-        // Convert Input from Local (Wrapper Space) to World Space
-        const moveDir = input.clone().applyQuaternion(this.wrapper.quaternion);
+          // Convert Input from Local (Wrapper Space) to World Space
+          const moveDir = input.clone().applyQuaternion(this.wrapper.quaternion);
 
-        // Apply Move Force
-        const moveForce = moveDir.multiplyScalar(speed);
+          // Apply Move Force
+          const moveForce = moveDir.multiplyScalar(speed);
 
-        // Apply Gravity (Towards Center)
-        const gravityDir = pos.clone().normalize().negate();
+          // Apply Gravity (Towards Center)
+          const gravityDir = pos.clone().normalize().negate();
 
-        // Fast Fall
-        if (this.triggerFastFall && !this.onGround) {
-          this.velocity.addScaledVector(gravityDir, 30.0); // Boost down
-          this.triggerFastFall = false;
-        }
-
-        this.velocity.addScaledVector(gravityDir, Config.gravity * delta);
-
-        // Ground Collision (Spherical)
-        const distFromCenter = pos.length();
-        const surfaceHeight = Config.planetRadius; // Wrapper is at feet level
-
-        if (distFromCenter <= surfaceHeight) {
-          this.onGround = true;
-          // Snap to surface
-          this.wrapper.position.copy(pos.normalize().multiplyScalar(surfaceHeight));
-
-          // Kill radial velocity (downward speed)
-          // project velocity onto gravityDir and subtract it if it's pointing down
-          const radialSpeed = this.velocity.dot(gravityDir);
-          if (radialSpeed > 0) { // Moving towards center
-            this.velocity.addScaledVector(gravityDir, -radialSpeed);
+          // Fast Fall
+          if (this.triggerFastFall && !this.onGround) {
+            this.velocity.addScaledVector(gravityDir, 30.0); // Boost down
+            this.triggerFastFall = false;
           }
 
-          // Apply Movement (Directly set velocity for responsiveness or add acceleration)
-          // For tight controls, let's blend velocity
-          this.velocity.addScaledVector(moveForce, delta * 5); // Acceleration
-          // Friction
-          this.velocity.multiplyScalar(1 - delta * 5);
-        } else {
-          this.onGround = false;
+          this.velocity.addScaledVector(gravityDir, Config.gravity * delta);
+
+          // Ground Collision (Spherical)
+          const distFromCenter = pos.length();
+          const surfaceHeight = Config.planetRadius; // Wrapper is at feet level
+
+          if (distFromCenter <= surfaceHeight) {
+            this.onGround = true;
+            // Snap to surface
+            this.wrapper.position.copy(pos.normalize().multiplyScalar(surfaceHeight));
+
+            // Kill radial velocity (downward speed)
+            // project velocity onto gravityDir and subtract it if it's pointing down
+            const radialSpeed = this.velocity.dot(gravityDir);
+            if (radialSpeed > 0) { // Moving towards center
+              this.velocity.addScaledVector(gravityDir, -radialSpeed);
+            }
+
+            // Apply Movement (Directly set velocity for responsiveness or add acceleration)
+            // For tight controls, let's blend velocity
+            this.velocity.addScaledVector(moveForce, delta * 5); // Acceleration
+            // Friction
+            this.velocity.multiplyScalar(1 - delta * 5);
+          } else {
+            this.onGround = false;
+          }
+
+          // Jump
+          if (this.jumpBuffer > 0) this.jumpBuffer -= delta;
+
+          if (this.onGround && this.jumpBuffer > 0) {
+            // Jump in direction of Normal (Up)
+            const jumpDir = pos.clone().normalize();
+            this.velocity.addScaledVector(jumpDir, Config.jumpForce);
+            this.onGround = false;
+            this.jumpBuffer = 0;
+          }
+
+          // Apply Velocity
+          this.wrapper.position.addScaledVector(this.velocity, delta);
         }
-
-        // Jump
-        if (this.jumpBuffer > 0) this.jumpBuffer -= delta;
-
-        if (this.onGround && this.jumpBuffer > 0) {
-          // Jump in direction of Normal (Up)
-          const jumpDir = pos.clone().normalize();
-          this.velocity.addScaledVector(jumpDir, Config.jumpForce);
-          this.onGround = false;
-          this.jumpBuffer = 0;
-        }
-
-        // Apply Velocity
-        this.wrapper.position.addScaledVector(this.velocity, delta);
 
         // Update Camera Local Rotation
         this.camera.rotation.set(this.camPitch, this.camYaw, 0, 'YXZ');
@@ -990,6 +1130,9 @@
         // Collision Detection & Resolution (Simplified for Capsule vs WorldObjects)
         // This is a placeholder for more robust collision.
         // For now, let's assume player is a capsule.
+        // Skip collision in debug mode
+        if (this.isDebugCamera) return;
+
         const capRadius = this.collider.radius;
         const capHeight = this.collider.height;
         const halfSeg = capHeight / 2 - capRadius;
@@ -1428,6 +1571,98 @@
       }
     }
 
+    class DebugCamera {
+      constructor() {
+        this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        this.camera.rotation.order = 'YXZ';
+        this.isActive = false;
+        this.keys = { w: false, a: false, s: false, d: false, q: false, e: false, shift: false };
+        this.speed = 10.0;
+        this.sensitivity = 0.002;
+
+        this.yaw = 0;
+        this.pitch = 0;
+
+        this.onKeyDown = (e) => this.handleKey(e, true);
+        this.onKeyUp = (e) => this.handleKey(e, false);
+        this.onMouseMove = (e) => this.handleMouse(e);
+      }
+
+      activate(startPos, startQuat) {
+        this.isActive = true;
+        this.camera.position.copy(startPos);
+        // this.camera.quaternion.copy(startQuat); // Not needed IF we set rotation from Euler immediately?
+        // Actually best to set quat then get Euler? Or just use setFromQuaternion which does both internally if applied to object?
+        // No, setFromQuaternion is method of Euler class.
+
+        const euler = new THREE.Euler().setFromQuaternion(startQuat, 'YXZ');
+        this.yaw = euler.y;
+        this.pitch = euler.x;
+        this.camera.rotation.copy(euler);
+
+        document.addEventListener('keydown', this.onKeyDown);
+        document.addEventListener('keyup', this.onKeyUp);
+        document.addEventListener('mousemove', this.onMouseMove);
+      }
+
+      deactivate() {
+        this.isActive = false;
+        document.removeEventListener('keydown', this.onKeyDown);
+        document.removeEventListener('keyup', this.onKeyUp);
+        document.removeEventListener('mousemove', this.onMouseMove);
+
+        // Reset keys
+        for (let k in this.keys) this.keys[k] = false;
+      }
+
+      handleKey(e, down) {
+        if (!this.isActive) return;
+        switch (e.code) {
+          case 'KeyW': this.keys.w = down; break;
+          case 'KeyS': this.keys.s = down; break;
+          case 'KeyA': this.keys.a = down; break;
+          case 'KeyD': this.keys.d = down; break;
+          case 'KeyQ': this.keys.q = down; break;
+          case 'KeyE': this.keys.e = down; break;
+          case 'ShiftLeft': this.keys.shift = down; break;
+        }
+      }
+
+      handleMouse(e) {
+        if (!this.isActive || !document.pointerLockElement) return;
+
+        const movementX = e.movementX || e.mozMovementX || e.webkitMovementX || 0;
+        const movementY = e.movementY || e.mozMovementY || e.webkitMovementY || 0;
+
+        this.yaw -= movementX * this.sensitivity;
+        this.pitch -= movementY * this.sensitivity;
+
+        // Clamp Pitch
+        this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch));
+
+        this.camera.rotation.set(this.pitch, this.yaw, 0);
+      }
+
+      update(delta) {
+        if (!this.isActive) return;
+
+        const speed = this.keys.shift ? this.speed * 4.0 : this.speed;
+        const moveDir = new THREE.Vector3();
+
+        if (this.keys.w) moveDir.z -= 1;
+        if (this.keys.s) moveDir.z += 1;
+        if (this.keys.a) moveDir.x -= 1;
+        if (this.keys.d) moveDir.x += 1;
+        if (this.keys.q) moveDir.y -= 1; // Down (Local) -> Let's map to World Down? Or Camera Down? Camera Local Y is Up.
+        if (this.keys.e) moveDir.y += 1;
+
+        moveDir.normalize();
+        moveDir.applyQuaternion(this.camera.quaternion); // Convert local input to world direction based on camera look
+
+        this.camera.position.addScaledVector(moveDir, speed * delta);
+      }
+    }
+
     class Game {
       constructor() {
         this.scene = new THREE.Scene();
@@ -1477,6 +1712,8 @@
         this.meteors = [];
         this.explosions = []; // Store active explosions
 
+        this.debugCamera = new DebugCamera();
+
         this.setupTopCamera();
 
         this.debugGroup = new THREE.Group();
@@ -1486,6 +1723,10 @@
           if (e.code === 'F3') {
             e.preventDefault();
             this.toggleDebug();
+          }
+          if (e.code === 'F8') {
+            e.preventDefault();
+            this.toggleDebugCamera();
           }
         });
 
@@ -2243,6 +2484,31 @@
         }
       }
 
+      toggleDebugCamera() {
+        if (this.debugCamera.isActive) {
+          this.debugCamera.deactivate();
+          if (this.player) {
+            this.player.setControlsEnabled(true);
+            this.player.setBodyVisible(false);
+          }
+          if (this.handsGroup) this.handsGroup.visible = true;
+        } else {
+          // Start from where the main camera is
+          const startPos = new THREE.Vector3();
+          const startQuat = new THREE.Quaternion();
+          this.camera.getWorldPosition(startPos);
+          this.camera.getWorldQuaternion(startQuat);
+
+          this.debugCamera.activate(startPos, startQuat);
+
+          if (this.player) {
+            this.player.setControlsEnabled(false);
+            this.player.setBodyVisible(true);
+          }
+          if (this.handsGroup) this.handsGroup.visible = false;
+        }
+      }
+
       onResize() {
         this.camera.aspect = window.innerWidth / window.innerHeight;
         this.camera.updateProjectionMatrix();
@@ -2424,7 +2690,8 @@
             const agent = this.agents[j];
             if (agent.isDead || agent.role !== 'enemy') continue;
 
-            const dist = m.mesh.position.distanceTo(agent.mesh.position);
+            const agentPos = agent.wrapper ? agent.wrapper.position : agent.mesh.position;
+            const dist = m.mesh.position.distanceTo(agentPos);
             if (dist < 6.0) {
               agent.die();
               m.isDead = true;
@@ -2525,7 +2792,9 @@
             this.agents.forEach(agent => {
               if (agent.isDead || !agent.collider || agent.collider.type !== 'box') return;
 
-              agent.mesh.updateMatrixWorld();
+              // Use wrapper for world matrix if available
+              const worldSource = agent.wrapper || agent.mesh;
+              worldSource.updateMatrixWorld();
               const sx = agent.collider.size.x / 2;
               const sy = agent.collider.size.y / 2;
               const sz = agent.collider.size.z / 2;
@@ -2550,7 +2819,7 @@
               const maxX = side === 'right' ? 1.0 : 0.2;
 
               for (const c of corners) {
-                c.applyMatrix4(agent.mesh.matrixWorld); // World
+                c.applyMatrix4(worldSource.matrixWorld); // World
                 c.applyMatrix4(invCamMat); // Camera Local
 
                 if (c.x >= minX && c.x <= maxX &&
@@ -2655,8 +2924,11 @@
         if (this.debugGroup.visible) {
           for (const obj of this.objects) {
             if (obj.debugMesh) {
-              obj.debugMesh.position.copy(obj.mesh.position || obj.position); // obj might be Group
-              obj.debugMesh.quaternion.copy(obj.mesh.quaternion || obj.quaternion); // Sync Rotation
+              // NPCs use wrapper for world position, others use mesh directly
+              const posSource = obj.wrapper || obj.mesh || obj;
+              const quatSource = obj.wrapper || obj.mesh || obj;
+              obj.debugMesh.position.copy(posSource.position);
+              obj.debugMesh.quaternion.copy(quatSource.quaternion);
             }
           }
         }
@@ -2680,7 +2952,13 @@
         this.renderer.setScissorTest(true);
         this.renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
         this.renderer.setScissor(0, 0, window.innerWidth, window.innerHeight);
-        this.renderer.render(this.scene, this.camera);
+
+        if (this.debugCamera.isActive) {
+          this.debugCamera.update(delta);
+          this.renderer.render(this.scene, this.debugCamera.camera);
+        } else {
+          this.renderer.render(this.scene, this.camera);
+        }
 
         // Position Info Update
         if (this.player && this.player.wrapper) {
@@ -2847,4 +3125,3 @@
 </body>
 
 </html>
-```
