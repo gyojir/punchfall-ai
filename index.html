@@ -1472,7 +1472,8 @@
 
       takeHit(dir, force) {
         // Deflect!
-        this.velocity.copy(dir).multiplyScalar(force);
+        const v = dir.clone().normalize().multiplyScalar(force);
+        this.velocity.copy(v);
         // Spin randomly
         this.mesh.rotation.x = Math.random() * Math.PI;
         this.mesh.rotation.y = Math.random() * Math.PI;
@@ -1482,6 +1483,11 @@
 
       update(delta, groundHeightFunc) {
         this.mesh.position.addScaledVector(this.velocity, delta);
+        // Keep trail aligned to current velocity
+        if (this.velocity.lengthSq() > 1e-6) {
+          const target = new THREE.Vector3().addVectors(this.mesh.position, this.velocity);
+          this.mesh.lookAt(target);
+        }
 
         // Rotate core for effect
         this.core.rotation.z += delta * 10;
@@ -2905,7 +2911,7 @@
               if (localPos.z > -reach && localPos.z < 1 &&
                 localPos.x > minX && localPos.x < maxX &&
                 Math.abs(localPos.y) < 2 * sideScale) {
-                const punchDir = new THREE.Vector3(0, 1, -1).normalize().applyQuaternion(cam.quaternion);
+                const punchDir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
                 meteor.takeHit(punchDir, 100 * power);
                 this.addMessage("ナイスパンチ！");
                 state.hasHit = true;
