@@ -918,6 +918,7 @@
         this.camYaw = 0;
 
         this.controlsEnabled = true;
+        this.camControlsEnabled = true;
 
         // Player Body Mesh (Visible only in Debug)
         const bodyGeo = new THREE.CapsuleGeometry(0.5, 1.8 - 1.0, 4, 8); // radius 0.5, length 0.8
@@ -943,7 +944,7 @@
         });
 
         document.addEventListener('mousemove', (e) => {
-          if (!this.controlsEnabled) return;
+          if (!this.camControlsEnabled) return;
           if (document.pointerLockElement === this.domElement) {
             const sensitivity = 0.002;
             this.camYaw -= e.movementX * sensitivity;
@@ -956,7 +957,7 @@
 
         // Left Click for Punch (hold to charge, release to punch)
         document.addEventListener('mousedown', (e) => {
-          if (!this.controlsEnabled) return;
+          // if (!this.controlsEnabled) return;
           if (document.pointerLockElement === this.domElement && e.button === 0) {
             this.keys.punchHeld = true;
             this.keys.punchReleased = false;
@@ -964,7 +965,7 @@
         });
 
         document.addEventListener('mouseup', (e) => {
-          if (!this.controlsEnabled) return;
+          // if (!this.controlsEnabled) return;
           if (document.pointerLockElement === this.domElement && e.button === 0) {
             this.keys.punchHeld = false;
             this.keys.punchReleased = true;
@@ -973,6 +974,17 @@
       }
 
       onKeyDown(e) {
+        if (!this.controlsEnabled) {
+          switch (e.code) {
+            case 'KeyW':
+            case 'KeyS':
+            case 'KeyA':
+            case 'KeyD':
+            case 'Space':
+            case 'ShiftLeft':
+            return;
+          }
+        }
         if (e.repeat) return;
         switch (e.code) {
           case 'KeyW': this.keys.forward = true; break;
@@ -1016,6 +1028,17 @@
       }
 
       onKeyUp(e) {
+        if (!this.controlsEnabled) {
+          switch (e.code) {
+            case 'KeyW':
+            case 'KeyS':
+            case 'KeyA':
+            case 'KeyD':
+            case 'Space':
+            case 'ShiftLeft':
+            return;
+          }
+        }
         switch (e.code) {
           case 'KeyW': this.keys.forward = false; break;
           case 'KeyS': this.keys.backward = false; break;
@@ -1028,6 +1051,28 @@
             this.keys.punchReleased = true;
             break;
         }
+      }
+
+      setControlsEnabled(enabled) {
+        this.controlsEnabled = enabled;
+        if (!enabled) {
+          this.keys.forward = false;
+          this.keys.backward = false;
+          this.keys.left = false;
+          this.keys.right = false;
+          this.keys.jump = false;
+          this.keys.sprint = false;
+          this.keys.punchHeld = false;
+          this.keys.punchReleased = false;
+        }
+      }
+
+      setCamControlsEnabled(enabled) {
+        this.camControlsEnabled = enabled;
+      }
+
+      setBodyVisible(visible) {
+        if (this.bodyMesh) this.bodyMesh.visible = visible;
       }
 
       // Helper to visualize player orientation
@@ -1072,77 +1117,75 @@
         this.wrapper.quaternion.premultiply(alignQuat);
 
         // 2. Physics & Gravity
-        if (!this.isDebugCamera) {
-          // --- Normal Physics ---
-          const speed = this.keys.sprint ? Config.playerSpeed * Config.sprintMultiplier : Config.playerSpeed;
+        // --- Normal Physics ---
+        const speed = this.keys.sprint ? Config.playerSpeed * Config.sprintMultiplier : Config.playerSpeed;
 
-          // Input Vector (Local to Camera/Player)
-          const input = new THREE.Vector3();
-          if (this.keys.forward) input.z -= 1;
-          if (this.keys.backward) input.z += 1;
-          if (this.keys.left) input.x -= 1;
-          if (this.keys.right) input.x += 1;
-          input.normalize();
+        // Input Vector (Local to Camera/Player)
+        const input = new THREE.Vector3();
+        if (this.keys.forward) input.z -= 1;
+        if (this.keys.backward) input.z += 1;
+        if (this.keys.left) input.x -= 1;
+        if (this.keys.right) input.x += 1;
+        input.normalize();
 
-          // Rotate Input by Camera Yaw (Player rotation around local Y)
-          input.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.camYaw);
+        // Rotate Input by Camera Yaw (Player rotation around local Y)
+        input.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.camYaw);
 
-          // Convert Input from Local (Wrapper Space) to World Space
-          const moveDir = input.clone().applyQuaternion(this.wrapper.quaternion);
+        // Convert Input from Local (Wrapper Space) to World Space
+        const moveDir = input.clone().applyQuaternion(this.wrapper.quaternion);
 
-          // Apply Move Force
-          const moveForce = moveDir.multiplyScalar(speed);
+        // Apply Move Force
+        const moveForce = moveDir.multiplyScalar(speed);
 
-          // Apply Gravity (Towards Center)
-          const gravityDir = pos.clone().normalize().negate();
+        // Apply Gravity (Towards Center)
+        const gravityDir = pos.clone().normalize().negate();
 
-          // Fast Fall
-          if (this.triggerFastFall && !this.onGround) {
-            this.velocity.addScaledVector(gravityDir, 30.0); // Boost down
-            this.triggerFastFall = false;
-          }
-
-          this.velocity.addScaledVector(gravityDir, Config.gravity * delta);
-
-          // Ground Collision (Spherical)
-          const distFromCenter = pos.length();
-          const surfaceHeight = Config.planetRadius; // Wrapper is at feet level
-
-          if (distFromCenter <= surfaceHeight) {
-            this.onGround = true;
-            // Snap to surface
-            this.wrapper.position.copy(pos.normalize().multiplyScalar(surfaceHeight));
-
-            // Kill radial velocity (downward speed)
-            // project velocity onto gravityDir and subtract it if it's pointing down
-            const radialSpeed = this.velocity.dot(gravityDir);
-            if (radialSpeed > 0) { // Moving towards center
-              this.velocity.addScaledVector(gravityDir, -radialSpeed);
-            }
-
-            // Apply Movement (Directly set velocity for responsiveness or add acceleration)
-            // For tight controls, let's blend velocity
-            this.velocity.addScaledVector(moveForce, delta * 5); // Acceleration
-            // Friction
-            this.velocity.multiplyScalar(1 - delta * 5);
-          } else {
-            this.onGround = false;
-          }
-
-          // Jump
-          if (this.jumpBuffer > 0) this.jumpBuffer -= delta;
-
-          if (this.onGround && this.jumpBuffer > 0) {
-            // Jump in direction of Normal (Up)
-            const jumpDir = pos.clone().normalize();
-            this.velocity.addScaledVector(jumpDir, Config.jumpForce);
-            this.onGround = false;
-            this.jumpBuffer = 0;
-          }
-
-          // Apply Velocity
-          this.wrapper.position.addScaledVector(this.velocity, delta);
+        // Fast Fall
+        if (this.triggerFastFall && !this.onGround) {
+          this.velocity.addScaledVector(gravityDir, 30.0); // Boost down
+          this.triggerFastFall = false;
         }
+
+        this.velocity.addScaledVector(gravityDir, Config.gravity * delta);
+
+        // Ground Collision (Spherical)
+        const distFromCenter = pos.length();
+        const surfaceHeight = Config.planetRadius; // Wrapper is at feet level
+
+        if (distFromCenter <= surfaceHeight) {
+          this.onGround = true;
+          // Snap to surface
+          this.wrapper.position.copy(pos.normalize().multiplyScalar(surfaceHeight));
+
+          // Kill radial velocity (downward speed)
+          // project velocity onto gravityDir and subtract it if it's pointing down
+          const radialSpeed = this.velocity.dot(gravityDir);
+          if (radialSpeed > 0) { // Moving towards center
+            this.velocity.addScaledVector(gravityDir, -radialSpeed);
+          }
+
+          // Apply Movement (Directly set velocity for responsiveness or add acceleration)
+          // For tight controls, let's blend velocity
+          this.velocity.addScaledVector(moveForce, delta * 5); // Acceleration
+          // Friction
+          this.velocity.multiplyScalar(1 - delta * 5);
+        } else {
+          this.onGround = false;
+        }
+
+        // Jump
+        if (this.jumpBuffer > 0) this.jumpBuffer -= delta;
+
+        if (this.onGround && this.jumpBuffer > 0) {
+          // Jump in direction of Normal (Up)
+          const jumpDir = pos.clone().normalize();
+          this.velocity.addScaledVector(jumpDir, Config.jumpForce);
+          this.onGround = false;
+          this.jumpBuffer = 0;
+        }
+
+        // Apply Velocity
+        this.wrapper.position.addScaledVector(this.velocity, delta);
 
         // Update Camera Local Rotation
         this.camera.rotation.set(this.camPitch, this.camYaw, 0, 'YXZ');
@@ -2521,9 +2564,9 @@
           this.debugCamera.deactivate();
           if (this.player) {
             this.player.setControlsEnabled(true);
+            this.player.setCamControlsEnabled(true);
             this.player.setBodyVisible(false);
           }
-          if (this.handsGroup) this.handsGroup.visible = true;
         } else {
           // Start from where the main camera is
           const startPos = new THREE.Vector3();
@@ -2535,9 +2578,9 @@
 
           if (this.player) {
             this.player.setControlsEnabled(false);
+            this.player.setCamControlsEnabled(false);
             this.player.setBodyVisible(true);
           }
-          if (this.handsGroup) this.handsGroup.visible = false;
         }
       }
 
