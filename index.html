@@ -2932,6 +2932,9 @@
         if (this.rightHand && this.leftHand) {
           const isMoving = this.player.keys.forward || this.player.keys.backward ||
             this.player.keys.left || this.player.keys.right;
+          const isPunching = this.punchState.right.active || this.punchState.left.active || this.isChargingPunch;
+          const distFromCenter = this.player.wrapper ? this.player.wrapper.position.length() : Config.planetRadius;
+          const isAirborne = distFromCenter > Config.planetRadius + 0.05;
 
           let bobY = 0, bobX = 0;
           if (isMoving && document.pointerLockElement) {
@@ -2944,21 +2947,45 @@
             bobY = Math.sin(time * 1.5) * 0.005;
           }
 
+          let airXr = 0, airYr = 0, airZr = 0, airRotXr = 0, airRotYr = 0;
+          let airXl = 0, airYl = 0, airZl = 0, airRotXl = 0, airRotYl = 0;
+          if (isAirborne && !isPunching) {
+            // Air motion: big shoulder circles (crawl-like), reverse direction
+            const t = -time * 4.0;
+            const phaseOffset = Math.PI; // half-cycle offset between hands
+            const sR = Math.sin(t);
+            const cR = Math.cos(t);
+            const sL = Math.sin(t + phaseOffset);
+            const cL = Math.cos(t + phaseOffset);
+
+            airXr = cR * 0.05;
+            airYr = cR * 0.08;
+            airZr = -0.1 + sR * 0.12;
+            airRotXr = sR * 0.25;
+            airRotYr = cR * 0.18;
+
+            airXl = cL * 0.05;
+            airYl = cL * 0.08;
+            airZl = -0.1 + sL * 0.12;
+            airRotXl = sL * 0.25;
+            airRotYl = cL * 0.18;
+          }
+
           // Right Hand
           this.rightHand.position.set(
-            0.2 + bobX + cv.right.x,
-            this.handBaseY + bobY + cv.right.y,
-            -0.35 + cv.right.z
+            0.2 + bobX + cv.right.x + airXr,
+            this.handBaseY + bobY + cv.right.y + airYr,
+            -0.35 + cv.right.z + airZr
           );
-          this.rightHand.rotation.set(0.4, 0.3 + cv.right.rotY, Math.PI - 1.2 + cv.right.rotZ);
+          this.rightHand.rotation.set(0.4 + airRotXr, 0.3 + cv.right.rotY + airRotYr, Math.PI - 1.2 + cv.right.rotZ);
 
           // Left Hand
           this.leftHand.position.set(
-            -0.2 - bobX + cv.left.x,
-            this.handBaseY - (isMoving ? bobY : -bobY) + cv.left.y, // Phase
-            -0.35 + cv.left.z
+            -0.2 - bobX + cv.left.x + airXl,
+            this.handBaseY - (isMoving ? bobY : -bobY) + cv.left.y + airYl, // Phase
+            -0.35 + cv.left.z + airZl
           );
-          this.leftHand.rotation.set(0.4, -0.3 + cv.left.rotY, Math.PI + 1.2 + cv.left.rotZ);
+          this.leftHand.rotation.set(0.4 + airRotXl, -0.3 + cv.left.rotY - airRotYl, Math.PI + 1.2 + cv.left.rotZ);
 
           // Fingers
           const idleCurl = Math.sin(time * 2) * 0.15;
