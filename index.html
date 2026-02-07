@@ -93,6 +93,23 @@
       planetRadius: 50 // Radius of the world
     };
 
+    // パンチの当たり判定は見た目踏襲するが、リーチに補正や上限をかける
+    const PunchConfig = {
+      chargeMaxTime: 1.2, // チャージ最大時間（秒）
+      reachBase: 1.2, // リーチの初期値（手の位置が取れない場合の基準）
+      reachMin: 1.2, // リーチの最低保証値
+      reachBuffer: 0.8, // 手の位置から前方へ足す余裕距離
+      reachChargeBonus: 1.2, // チャージ量で伸ばす追加距離
+      reachMax: 10000.0, // リーチの最大上限(安全策)
+      sideScaleBase: 1.0, // 横方向ヒット範囲の最小倍率
+      sideScaleMax: 1.2, // 横方向ヒット範囲の最大倍率
+      powerBase: 0.8, // 威力（ノックバック/ダメージ）最小倍率
+      powerMax: 2.0, // 威力（ノックバック/ダメージ）最大倍率
+      punchScaleBase: 1.0, // 見た目のパンチ移動量の最小倍率
+      punchScaleMax: 20.5, // 見た目のパンチ移動量の最大倍率
+      punchDuration: 0.5 // パンチアニメーションの合計時間(秒)
+    };
+
     // --- Math Helpers ---
     function closestPointOnSegment(point, start, end) {
       const ba = new THREE.Vector3().subVectors(end, start);
@@ -1478,10 +1495,12 @@
 
         // Core
         // Core (Size 10x: 0.5 -> 5.0)
-        const coreGeo = new THREE.SphereGeometry(5.0, 8, 8);
+        const coreRadius = 5.0;
+        const coreGeo = new THREE.SphereGeometry(coreRadius, 8, 8);
         const coreMat = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
         this.core = new THREE.Mesh(coreGeo, coreMat);
         this.mesh.add(this.core);
+        this.radius = coreRadius;
 
         // Trail (Size 10x: 0.4 -> 4.0, Length 8 -> 80)
         // Adjust orientation: Rotate X -PI/2 points Tip to -Z (Backwards)
@@ -1518,8 +1537,8 @@
         const v = dir.clone().normalize().multiplyScalar(force);
         this.velocity.copy(v);
         // Spin randomly
-        this.mesh.rotation.x = Math.random() * Math.PI;
-        this.mesh.rotation.y = Math.random() * Math.PI;
+        // this.mesh.rotation.x = Math.random() * Math.PI;
+        // this.mesh.rotation.y = Math.random() * Math.PI;
         // Mark as deflected (won't show on radar)
         this.isDeflected = true;
       }
@@ -1776,9 +1795,9 @@
           right: { active: false, time: 0, hasHit: false, charge: 0 },
           left: { active: false, time: 0, hasHit: false, charge: 0 }
         };
-        this.punchDuration = 0.4; // seconds
+        this.punchDuration = PunchConfig.punchDuration;
         this.punchChargeTime = 0;
-        this.punchChargeMaxTime = 1.2;
+        this.punchChargeMaxTime = PunchConfig.chargeMaxTime;
         this.punchCharge = 0;
         this.isChargingPunch = false;
         this.nextPunchSide = 'right';
@@ -2708,69 +2727,72 @@
           const m = this.meteors[i];
           m.update(delta, (x, z) => this.player.getGroundHeight(x, z));
 
-          // Check collision with Player
-          if (!this.isGameOver) {
-            const playerDist = m.mesh.position.distanceTo(this.player.wrapper.position);
-            if (playerDist < 6.0) { // Meteor radius (5) + Player radius (1.0)
-              this.isGameOver = true;
-              document.exitPointerLock();
-              const goScreen = document.getElementById('gameover-screen');
-              goScreen.querySelector('p').textContent = "隕石に当たってしまった...";
-              goScreen.style.display = 'flex';
-              m.isDead = true;
-            }
-          }
-
-          // Check collision with Agents (NPCs)
-          // Filter for civilians for meteor death logic? 
-          // Or all agents? Let's say meteors kill civilians.
-          // Aliens might be immune or also die. Let's make it kill anyone.
-          for (let j = this.agents.length - 1; j >= 0; j--) {
-            const agent = this.agents[j];
-            if (agent.isDead || agent.role !== 'civilian') continue;
-
-            const dist = m.mesh.position.distanceTo(agent.mesh.position);
-            const hitRadius = 5 + 0.9; // Meteor radius (5) + Agent approximate radius (0.9)
-
-            if (dist < hitRadius) {
-              // Agent dies
-              this.addMessage(`${agent.name}が死んでしまった！`);
-
-              // Nearby Agent reaction
-              const witness = this.agents.find(n => n !== agent && !n.isDead && n.role === 'civilian' && n.mesh.position.distanceTo(agent.mesh.position) < 30);
-              if (witness) {
-                // Random tragedy lines
-                const lines = [
-                  `なんで死んでしまったの${agent.name}...`,
-                  `${agent.name}ー！！`,
-                  `いやあああ！${agent.name}が...`,
-                  `嘘だろ...${agent.name}...`
-                ];
-                const line = lines[Math.floor(Math.random() * lines.length)];
-                this.addMessage(`${witness.name}: ${line}`);
+          
+          if (!m.isDeflected) {
+            // Check collision with Player
+            if (!this.isGameOver) {
+              const playerDist = m.mesh.position.distanceTo(this.player.wrapper.position);
+              if (playerDist < 6.0) { // Meteor radius (5) + Player radius (1.0)
+                this.isGameOver = true;
+                document.exitPointerLock();
+                const goScreen = document.getElementById('gameover-screen');
+                goScreen.querySelector('p').textContent = "隕石に当たってしまった...";
+                goScreen.style.display = 'flex';
+                m.isDead = true;
               }
-
-              agent.die();
-              // Removal handled by animate loop
-
-              // Meteor explodes
-              m.isDead = true;
-              break;
             }
-          }
 
-          // Alien Collision (Meteor vs Alien)
-          // Also check enemies?
-          for (let j = this.agents.length - 1; j >= 0; j--) {
-            const agent = this.agents[j];
-            if (agent.isDead || agent.role !== 'enemy') continue;
+            // Check collision with Agents (NPCs)
+            // Filter for civilians for meteor death logic? 
+            // Or all agents? Let's say meteors kill civilians.
+            // Aliens might be immune or also die. Let's make it kill anyone.
+            for (let j = this.agents.length - 1; j >= 0; j--) {
+              const agent = this.agents[j];
+              if (agent.isDead || agent.role !== 'civilian') continue;
 
-            const agentPos = agent.wrapper ? agent.wrapper.position : agent.mesh.position;
-            const dist = m.mesh.position.distanceTo(agentPos);
-            if (dist < 6.0) {
-              agent.die();
-              m.isDead = true;
-              break;
+              const dist = m.mesh.position.distanceTo(agent.mesh.position);
+              const hitRadius = 5 + 0.9; // Meteor radius (5) + Agent approximate radius (0.9)
+
+              if (dist < hitRadius) {
+                // Agent dies
+                this.addMessage(`${agent.name}が死んでしまった！`);
+
+                // Nearby Agent reaction
+                const witness = this.agents.find(n => n !== agent && !n.isDead && n.role === 'civilian' && n.mesh.position.distanceTo(agent.mesh.position) < 30);
+                if (witness) {
+                  // Random tragedy lines
+                  const lines = [
+                    `なんで死んでしまったの${agent.name}...`,
+                    `${agent.name}ー！！`,
+                    `いやあああ！${agent.name}が...`,
+                    `嘘だろ...${agent.name}...`
+                  ];
+                  const line = lines[Math.floor(Math.random() * lines.length)];
+                  this.addMessage(`${witness.name}: ${line}`);
+                }
+
+                agent.die();
+                // Removal handled by animate loop
+
+                // Meteor explodes
+                m.isDead = true;
+                break;
+              }
+            }
+
+            // Alien Collision (Meteor vs Alien)
+            // Also check enemies?
+            for (let j = this.agents.length - 1; j >= 0; j--) {
+              const agent = this.agents[j];
+              if (agent.isDead || agent.role !== 'enemy') continue;
+
+              const agentPos = agent.wrapper ? agent.wrapper.position : agent.mesh.position;
+              const dist = m.mesh.position.distanceTo(agentPos);
+              if (dist < 6.0) {
+                agent.die();
+                m.isDead = true;
+                break;
+              }
             }
           }
 
@@ -2873,7 +2895,7 @@
           const stage = p < 0.3 ? p / 0.3 : (1.0 - (p - 0.3) / 0.7);
           const ease = stage * stage * (3 - 2 * stage);
           const dir = side === 'right' ? 1 : -1;
-          const punchScale = THREE.MathUtils.lerp(1.0, 1.5, state.charge || 0);
+          const punchScale = THREE.MathUtils.lerp(PunchConfig.punchScaleBase, PunchConfig.punchScaleMax, state.charge || 0);
 
           const vars = cv[side];
           vars.z = -0.5 * ease * punchScale;
@@ -2885,12 +2907,44 @@
 
           // Collision Detection
           if (!state.hasHit && p > 0.3 && p < 0.6) {
-            const cam = this.player.camera;
-            const invCamMat = cam.matrixWorld.clone().invert();
+            const cam = this.player.camera.matrixWorld.clone();
+            const camQuat = new THREE.Quaternion();
+            camQuat.setFromRotationMatrix(cam);
+            const invCamMat = cam.invert();
             const charge = state.charge || 0;
-            const reach = THREE.MathUtils.lerp(3.0, 8.0, charge);
-            const sideScale = THREE.MathUtils.lerp(1.0, 1.35, charge);
-            const power = THREE.MathUtils.lerp(0.8, 2.0, charge);
+            const handObj = side === 'right' ? this.rightHand : this.leftHand;
+            let reach = PunchConfig.reachBase;
+            if (handObj) {
+              const handLocal = handObj.getWorldPosition(new THREE.Vector3()).applyMatrix4(invCamMat);
+              reach = Math.max(PunchConfig.reachMin, -handLocal.z + PunchConfig.reachBuffer + charge * PunchConfig.reachChargeBonus);
+            }
+            reach = Math.min(reach, PunchConfig.reachMax);
+            const sideScale = THREE.MathUtils.lerp(PunchConfig.sideScaleBase, PunchConfig.sideScaleMax, charge);
+            const power = THREE.MathUtils.lerp(PunchConfig.powerBase, PunchConfig.powerMax, charge);
+            const getPunchBox = () => {
+              const minX = (side === 'right' ? -0.2 : -1.0) * sideScale;
+              const maxX = (side === 'right' ? 1.0 : 0.2) * sideScale;
+              const maxY = 1.0 * sideScale;
+              return {
+                min: new THREE.Vector3(minX, -maxY, -reach),
+                max: new THREE.Vector3(maxX, maxY, 0.0)
+              };
+            };
+            const isPointInsidePunchBox = (p) => {
+              const box = getPunchBox();
+              return p.x >= box.min.x && p.x <= box.max.x &&
+                p.y >= box.min.y && p.y <= box.max.y &&
+                p.z >= box.min.z && p.z <= box.max.z;
+            };
+            const isSphereIntersectPunchBox = (center, radius) => {
+              const box = getPunchBox();
+              const clamped = new THREE.Vector3(
+                THREE.MathUtils.clamp(center.x, box.min.x, box.max.x),
+                THREE.MathUtils.clamp(center.y, box.min.y, box.max.y),
+                THREE.MathUtils.clamp(center.z, box.min.z, box.max.z)
+              );
+              return clamped.distanceToSquared(center) <= radius * radius;
+            };
 
             // NPC & Alien Hit
             this.agents.forEach(agent => {
@@ -2918,25 +2972,18 @@
               ];
 
               let hit = false;
-              // Punch Volume (Camera Space)
-              const minX = (side === 'right' ? -0.2 : -1.0) * sideScale;
-              const maxX = (side === 'right' ? 1.0 : 0.2) * sideScale;
-              const maxY = 1.0 * sideScale;
-
               for (const c of corners) {
                 c.applyMatrix4(worldSource.matrixWorld); // World
                 c.applyMatrix4(invCamMat); // Camera Local
 
-                if (c.x >= minX && c.x <= maxX &&
-                  c.y >= -maxY && c.y <= maxY &&
-                  c.z >= -reach && c.z <= 0.0) {
+                if (isPointInsidePunchBox(c)) {
                   hit = true;
                   break;
                 }
               }
 
               if (hit) {
-                const punchDir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+                const punchDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camQuat);
                 agent.takeKnockback(punchDir, 15 * power);
                 if (agent.takeDamage) agent.takeDamage(25 * power);
                 state.hasHit = true;
@@ -2948,13 +2995,9 @@
             this.meteors.forEach(meteor => {
               if (meteor.isDeflected) return;
               const localPos = meteor.mesh.position.clone().applyMatrix4(invCamMat);
-              const minX = (side === 'right' ? -1 : -3) * sideScale;
-              const maxX = (side === 'right' ? 3 : 1) * sideScale; // Generous
-
-              if (localPos.z > -reach && localPos.z < 1 &&
-                localPos.x > minX && localPos.x < maxX &&
-                Math.abs(localPos.y) < 2 * sideScale) {
-                const punchDir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+              const meteorRadius = meteor.radius || 5.0;
+              if (isSphereIntersectPunchBox(localPos, meteorRadius)) {
+                const punchDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camQuat);
                 meteor.takeHit(punchDir, 100 * power);
                 this.addMessage("ナイスパンチ！");
                 state.hasHit = true;
