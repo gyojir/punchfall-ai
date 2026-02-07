@@ -905,7 +905,11 @@
         this.wrapper.position.set(0, Config.planetRadius + 2, 0);
 
         // Control State
-        this.keys = { forward: false, backward: false, left: false, right: false, jump: false, sprint: false, punch: false };
+        this.keys = {
+          forward: false, backward: false, left: false, right: false,
+          jump: false, sprint: false,
+          punchHeld: false, punchReleased: false
+        };
         this.lastJumpPressTime = 0;
         this.triggerFastFall = false;
 
@@ -950,11 +954,20 @@
           }
         });
 
-        // Left Click for Punch (only when pointer is locked)
+        // Left Click for Punch (hold to charge, release to punch)
         document.addEventListener('mousedown', (e) => {
           if (!this.controlsEnabled) return;
           if (document.pointerLockElement === this.domElement && e.button === 0) {
-            this.keys.punch = true;
+            this.keys.punchHeld = true;
+            this.keys.punchReleased = false;
+          }
+        });
+
+        document.addEventListener('mouseup', (e) => {
+          if (!this.controlsEnabled) return;
+          if (document.pointerLockElement === this.domElement && e.button === 0) {
+            this.keys.punchHeld = false;
+            this.keys.punchReleased = true;
           }
         });
       }
@@ -978,7 +991,10 @@
             this.keys.jump = true; // Keep for other logic if needed
             break;
           case 'ShiftLeft': this.keys.sprint = true; break;
-          case 'KeyQ': this.keys.punch = true; break; // Punch key
+          case 'KeyQ':
+            this.keys.punchHeld = true;
+            this.keys.punchReleased = false;
+            break; // Punch key
           case 'F8':
             this.isDebugCamera = !this.isDebugCamera;
             const indicator = document.getElementById('debug-indicator');
@@ -1007,6 +1023,10 @@
           case 'KeyD': this.keys.right = false; break;
           case 'Space': this.keys.jump = false; break;
           case 'ShiftLeft': this.keys.sprint = false; break;
+          case 'KeyQ':
+            this.keys.punchHeld = false;
+            this.keys.punchReleased = true;
+            break;
         }
       }
 
@@ -1704,10 +1724,16 @@
 
         // Punch state
         this.punchState = {
-          right: { active: false, time: 0, hasHit: false },
-          left: { active: false, time: 0, hasHit: false }
+          right: { active: false, time: 0, hasHit: false, charge: 0 },
+          left: { active: false, time: 0, hasHit: false, charge: 0 }
         };
         this.punchDuration = 0.4; // seconds
+        this.punchChargeTime = 0;
+        this.punchChargeMaxTime = 1.2;
+        this.punchCharge = 0;
+        this.isChargingPunch = false;
+        this.nextPunchSide = 'right';
+        this.chargeSide = 'right';
         this.debugObjects = [];
         this.meteors = [];
         this.explosions = []; // Store active explosions
@@ -2740,20 +2766,44 @@
         this.updateMeteorRadar();
 
         // Punch animation logic
-        // Punch Trigger Logic
-        if (this.player.keys.punch) {
-          const right = this.punchState.right;
-          const left = this.punchState.left;
-
-          if (!right.active && !left.active) {
-            right.active = true; right.time = 0; right.hasHit = false;
-          } else if (right.active && !left.active) {
-            left.active = true; left.time = 0; left.hasHit = false;
-          } else if (!right.active && left.active) {
-            right.active = true; right.time = 0; right.hasHit = false;
+        // Charge while holding, punch on release
+        if (this.player.keys.punchHeld) {
+          if (!this.isChargingPunch) {
+            // Decide which hand is charging at press time
+            const rightBusy = this.punchState.right.active;
+            const leftBusy = this.punchState.left.active;
+            if (!rightBusy) this.chargeSide = 'right';
+            else if (!leftBusy) this.chargeSide = 'left';
+            // If both busy, keep previous chargeSide (won't start punch anyway)
           }
-          this.player.keys.punch = false;
+          this.isChargingPunch = true;
+          this.punchChargeTime = Math.min(this.punchChargeTime + delta, this.punchChargeMaxTime);
+          this.punchCharge = this.punchChargeTime / this.punchChargeMaxTime;
+        } else {
+          if (this.isChargingPunch && this.player.keys.punchReleased) {
+            const charge = Math.max(0.1, this.punchCharge);
+            const tryStartPunch = (side) => {
+              const state = this.punchState[side];
+              if (state.active) return false;
+              state.active = true; state.time = 0; state.hasHit = false; state.charge = charge;
+              return true;
+            };
+
+            let side = null;
+            // Punch with the hand that was charging
+            if (tryStartPunch(this.chargeSide)) {
+              side = this.chargeSide;
+            }
+            if (side) {
+              this.nextPunchSide = side === 'right' ? 'left' : 'right';
+            }
+          }
+
+          this.isChargingPunch = false;
+          this.punchChargeTime = 0;
+          this.punchCharge = 0;
         }
+        this.player.keys.punchReleased = false;
 
         const cv = {
           right: { x: 0, y: 0, z: 0, rotY: 0, rotZ: 0, curl: 0 },
@@ -2774,11 +2824,12 @@
           const stage = p < 0.3 ? p / 0.3 : (1.0 - (p - 0.3) / 0.7);
           const ease = stage * stage * (3 - 2 * stage);
           const dir = side === 'right' ? 1 : -1;
+          const punchScale = THREE.MathUtils.lerp(1.0, 1.5, state.charge || 0);
 
           const vars = cv[side];
-          vars.z = -0.5 * ease;
+          vars.z = -0.5 * ease * punchScale;
           vars.x = -0.1 * ease * dir;
-          vars.y = 0.05 * ease;
+          vars.y = 0.05 * ease * punchScale;
           vars.rotY = -0.2 * ease * dir;
           vars.rotZ = -0.1 * ease * dir;
           vars.curl = ease;
@@ -2787,6 +2838,10 @@
           if (!state.hasHit && p > 0.3 && p < 0.6) {
             const cam = this.player.camera;
             const invCamMat = cam.matrixWorld.clone().invert();
+            const charge = state.charge || 0;
+            const reach = THREE.MathUtils.lerp(3.0, 8.0, charge);
+            const sideScale = THREE.MathUtils.lerp(1.0, 1.35, charge);
+            const power = THREE.MathUtils.lerp(0.8, 2.0, charge);
 
             // NPC & Alien Hit
             this.agents.forEach(agent => {
@@ -2815,16 +2870,17 @@
 
               let hit = false;
               // Punch Volume (Camera Space)
-              const minX = side === 'right' ? -0.2 : -1.0;
-              const maxX = side === 'right' ? 1.0 : 0.2;
+              const minX = (side === 'right' ? -0.2 : -1.0) * sideScale;
+              const maxX = (side === 'right' ? 1.0 : 0.2) * sideScale;
+              const maxY = 1.0 * sideScale;
 
               for (const c of corners) {
                 c.applyMatrix4(worldSource.matrixWorld); // World
                 c.applyMatrix4(invCamMat); // Camera Local
 
                 if (c.x >= minX && c.x <= maxX &&
-                  c.y >= -1.0 && c.y <= 1.0 &&
-                  c.z >= -3.0 && c.z <= 0.0) {
+                  c.y >= -maxY && c.y <= maxY &&
+                  c.z >= -reach && c.z <= 0.0) {
                   hit = true;
                   break;
                 }
@@ -2832,8 +2888,8 @@
 
               if (hit) {
                 const punchDir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
-                agent.takeKnockback(punchDir, 15);
-                if (agent.takeDamage) agent.takeDamage(25);
+                agent.takeKnockback(punchDir, 15 * power);
+                if (agent.takeDamage) agent.takeDamage(25 * power);
                 state.hasHit = true;
                 // this.addMessage(`${agent.name}にパンチ！`); // Optional
               }
@@ -2843,20 +2899,34 @@
             this.meteors.forEach(meteor => {
               if (meteor.isDeflected) return;
               const localPos = meteor.mesh.position.clone().applyMatrix4(invCamMat);
-              const minX = side === 'right' ? -1 : -3;
-              const maxX = side === 'right' ? 3 : 1; // Generous
+              const minX = (side === 'right' ? -1 : -3) * sideScale;
+              const maxX = (side === 'right' ? 3 : 1) * sideScale; // Generous
 
-              if (localPos.z > -5 && localPos.z < 1 &&
+              if (localPos.z > -reach && localPos.z < 1 &&
                 localPos.x > minX && localPos.x < maxX &&
-                Math.abs(localPos.y) < 2) {
+                Math.abs(localPos.y) < 2 * sideScale) {
                 const punchDir = new THREE.Vector3(0, 1, -1).normalize().applyQuaternion(cam.quaternion);
-                meteor.takeHit(punchDir, 100);
+                meteor.takeHit(punchDir, 100 * power);
                 this.addMessage("ナイスパンチ！");
                 state.hasHit = true;
               }
             });
           }
         });
+
+        // Charge pose (wind-up)
+        const chargeAlpha = this.isChargingPunch ? this.punchCharge : 0;
+        if (chargeAlpha > 0) {
+          const side = this.chargeSide;
+          const dir = side === 'right' ? 1 : -1;
+          const vars = cv[side];
+          vars.z += 0.18 * chargeAlpha; // pull back
+          vars.x += 0.06 * chargeAlpha * dir;
+          vars.y += 0.03 * chargeAlpha;
+          vars.rotY += 0.3 * chargeAlpha * dir;
+          vars.rotZ += 0.18 * chargeAlpha * dir;
+          vars.curl = Math.max(vars.curl, 0.35 + 0.5 * chargeAlpha);
+        }
 
         // Hand Animation Application
         if (this.rightHand && this.leftHand) {
