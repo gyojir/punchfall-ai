@@ -107,7 +107,12 @@
       powerMax: 2.0, // 威力（ノックバック/ダメージ）最大倍率
       punchScaleBase: 1.0, // 見た目のパンチ移動量の最小倍率
       punchScaleMax: 20.5, // 見た目のパンチ移動量の最大倍率
-      punchDuration: 0.5 // パンチアニメーションの合計時間(秒)
+      punchDuration: 0.5, // パンチアニメーションの合計時間(秒)
+      maxChargeThreshold: 0.98, // 最大チャージ扱いになるしきい値
+      maxChargeEnemyLaunchForce: 55, // 最大チャージ時の敵吹き飛ばし速度（速すぎない値）
+      maxChargeEnemyVanishDelay: 2.5, // 最大チャージ撃破時の最短消滅待ち時間
+      maxChargeEnemyVanishMaxTime: 8.0, // 最大チャージ撃破時の最長消滅待ち時間
+      maxChargeEnemyVanishDistance: 220 // 吹っ飛び開始位置から消滅までの距離
     };
 
     const GrassConfig = {
@@ -586,6 +591,11 @@
         this.walkPhase = 0;
         this.changeDirTimer = 0;
         this.isDead = false;
+        this.lastHelpMessageTime = 0;
+        this.vanishTimer = -1;
+        this.vanishMaxTimer = -1;
+        this.ignoreGravity = false;
+        this.launchStartPos = null;
       }
 
       say(text) {
@@ -614,9 +624,20 @@
         }
       }
 
-      takeDamage(amount) {
+      takeDamage(amount, source = null) {
         if (this.isDead) return;
         this.hp -= amount;
+
+        // Civilian help message when attacked by an enemy, throttled per NPC.
+        if (this.role === 'civilian' && source && source.role === 'enemy') {
+          const now = performance.now();
+          if (now - this.lastHelpMessageTime > 3000) {
+            this.lastHelpMessageTime = now;
+            if (window.game && window.game.emitCivilianHelpMessage) {
+              window.game.emitCivilianHelpMessage(this, source);
+            }
+          }
+        }
 
         if (this.hpBar) {
           const pct = Math.max(0, (this.hp / this.maxHp) * 100);
@@ -630,6 +651,20 @@
           // We set isDead=true here, Game loop should perform splicing
           this.die();
         }
+      }
+
+      launchKill(delaySec = 0.9) {
+        if (this.isDead) return;
+        this.hp = 0;
+        if (this.hpBar) {
+          this.hpBar.querySelector('.world-hp-fill').style.width = '0%';
+          this.hpBar.classList.add('damaged');
+        }
+        this.vanishTimer = Math.max(this.vanishTimer, delaySec);
+        this.vanishMaxTimer = Math.max(this.vanishMaxTimer, delaySec + PunchConfig.maxChargeEnemyVanishMaxTime);
+        this.waitTime = Math.max(this.waitTime, delaySec);
+        this.ignoreGravity = true;
+        this.launchStartPos = this.wrapper.position.clone();
       }
 
       updateHpBar(camera) {
@@ -687,13 +722,30 @@
         // 2. Knockback Physics (World Space)
         if (this.velocity.lengthSq() > 0.01) {
           this.wrapper.position.addScaledVector(this.velocity, delta);
-          this.velocity.multiplyScalar(0.9);
+          // Keep launch speed for max-charge finish (no drag), use drag for normal movement.
+          if (!this.ignoreGravity) {
+            this.velocity.multiplyScalar(0.9);
+          }
         } else {
           this.velocity.set(0, 0, 0);
         }
 
+        if (this.ignoreGravity && this.launchStartPos) {
+          this.vanishTimer = Math.max(0, this.vanishTimer - delta);
+          if (this.vanishMaxTimer > 0) this.vanishMaxTimer -= delta;
+          const traveled = this.wrapper.position.distanceTo(this.launchStartPos);
+          const reachedVanishDistance = traveled >= PunchConfig.maxChargeEnemyVanishDistance;
+          // Vanish after minimum timer and target distance, or when max timer expires.
+          if ((this.vanishTimer <= 0 && reachedVanishDistance) || this.vanishMaxTimer <= 0) {
+            this.die();
+            return;
+          }
+        }
+
         // 3. AI Movement
-        if (this.waitTime > 0) {
+        if (this.ignoreGravity) {
+          this.animateWalk(0, delta);
+        } else if (this.waitTime > 0) {
           this.waitTime -= delta;
           this.animateWalk(0, delta);
         } else {
@@ -746,7 +798,9 @@
 
         // 4. Gravity & Ground Collision
         const gravityDir = upVec.clone().negate();
-        this.velocity.addScaledVector(gravityDir, Config.gravity * delta);
+        if (!this.ignoreGravity) {
+          this.velocity.addScaledVector(gravityDir, Config.gravity * delta);
+        }
 
         const dist = this.wrapper.position.length();
         const groundR = Config.planetRadius;
@@ -783,7 +837,8 @@
               const x = (headPos.x * 0.5 + 0.5) * window.innerWidth;
               const y = (-(headPos.y * 0.5) + 0.5) * window.innerHeight;
               this.bubble.style.left = `${x}px`;
-              this.bubble.style.top = `${y}px`;
+              // Keep chat bubble above the HP bar to avoid overlap.
+              this.bubble.style.top = `${y - 56}px`;
               if (this.bubble.style.opacity === '0') this.bubble.style.opacity = '';
             } else {
               this.bubble.style.opacity = '0';
@@ -792,7 +847,7 @@
         }
 
         // Generic Separation Logic
-        if (agents) {
+        if (agents && !this.ignoreGravity) {
           const separationRadius = 1.8;
           const separationForce = 3.0; // Moderate force
           const separation = new THREE.Vector3();
@@ -920,6 +975,11 @@
       }
 
       update(delta, camera, player, agents) {
+        if (this.vanishTimer > 0) {
+          super.update(delta, camera, player, agents);
+          return;
+        }
+
         if (this.attackTimer === undefined) this.attackTimer = 0;
         if (this.attackTimer > 0) this.attackTimer -= delta;
 
@@ -1048,7 +1108,7 @@
               }
 
               // Trigger Damage & Lunge ONCE (only if within hitbox)
-              if (canHit && target && target.takeDamage) target.takeDamage(10);
+              if (canHit && target && target.takeDamage) target.takeDamage(10, this);
               const upVec = this.wrapper.position.clone().normalize();
               this.velocity.addScaledVector(upVec, 8.0); // Jump Up (World Space)
               this.velocity.addScaledVector(this.moveDir, 10.0); // Forward lunge (World Space)
@@ -3273,8 +3333,15 @@
 
               if (hit) {
                 const punchDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camQuat);
-                agent.takeKnockback(punchDir, 15 * power);
-                if (agent.takeDamage) agent.takeDamage(25 * power);
+                const isMaxCharge = charge >= PunchConfig.maxChargeThreshold;
+                const isEnemy = agent.role === 'enemy';
+                if (isMaxCharge && isEnemy && agent.launchKill) {
+                  agent.takeKnockback(punchDir, PunchConfig.maxChargeEnemyLaunchForce);
+                  agent.launchKill(PunchConfig.maxChargeEnemyVanishDelay);
+                } else {
+                  agent.takeKnockback(punchDir, 15 * power);
+                  if (agent.takeDamage) agent.takeDamage(25 * power);
+                }
                 state.hasHit = true;
                 // this.addMessage(`${agent.name}にパンチ！`); // Optional
               }
@@ -3288,7 +3355,11 @@
               if (isSphereIntersectPunchBox(localPos, meteorRadius)) {
                 const punchDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camQuat);
                 meteor.takeHit(punchDir, 100 * power);
-                this.addMessage("ナイスパンチ！");
+                this.emitNearbyCivilianMessage(
+                  meteor.mesh.position,
+                  ["ナイスパンチ！", "やるじゃない！", "助かった！", "その調子！"],
+                  45
+                );
                 state.hasHit = true;
               }
             });
@@ -3561,6 +3632,35 @@
 
           radarContainer.appendChild(indicator);
         });
+      }
+
+      emitNearbyCivilianMessage(origin, lines, radius = 40) {
+        if (!origin || !lines || lines.length === 0) return;
+        let nearest = null;
+        let nearestDist = radius;
+        this.agents.forEach(agent => {
+          if (agent.isDead || agent.role !== 'civilian') return;
+          const p = agent.wrapper ? agent.wrapper.position : agent.mesh.position;
+          const d = p.distanceTo(origin);
+          if (d < nearestDist) {
+            nearest = agent;
+            nearestDist = d;
+          }
+        });
+        if (!nearest) return;
+
+        const line = lines[Math.floor(Math.random() * lines.length)];
+        nearest.say(line);
+        this.addMessage(`${nearest.name}: ${line}`);
+      }
+
+      emitCivilianHelpMessage(victim, attacker) {
+        const origin = victim.wrapper ? victim.wrapper.position : victim.mesh.position;
+        this.emitNearbyCivilianMessage(
+          origin,
+          ["助けて！", "敵に襲われてる！", "誰か来て！", "危ない！"],
+          55
+        );
       }
 
       addMessage(text) {

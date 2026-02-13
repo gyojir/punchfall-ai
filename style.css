@@ -267,7 +267,7 @@ canvas {
 /* メッセージログ */
 #message-log {
     position: absolute;
-    bottom: 30px;
+    bottom: 95px;
     left: 30px;
     width: 350px;
     max-height: 300px;
