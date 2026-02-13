@@ -1430,6 +1430,7 @@
         const start = new THREE.Vector3(capCenter.x, capCenter.y - halfSeg, capCenter.z);
         const end = new THREE.Vector3(capCenter.x, capCenter.y + halfSeg, capCenter.z);
 
+        let groundedByObject = false;
         for (const obj of objects) { // Changed from worldObjects to objects
           if (!obj.collider) continue;
 
@@ -1560,6 +1561,12 @@
           }
 
           if (penetration > 0) {
+            // If collision normal points roughly opposite gravity, treat as standing surface.
+            const currentUp = this.wrapper.position.clone().normalize();
+            if (normal.dot(currentUp) > 0.5) {
+              groundedByObject = true;
+            }
+
             this.wrapper.position.add(normal.multiplyScalar(penetration));
             const velDot = this.velocity.dot(normal);
             if (velDot < 0) {
@@ -1570,6 +1577,21 @@
             capCenter.set(newPos.x, newPos.y - capHeight / 2, newPos.z);
             start.set(capCenter.x, capCenter.y - halfSeg, capCenter.z);
             end.set(capCenter.x, capCenter.y + halfSeg, capCenter.z);
+          }
+        }
+
+        if (groundedByObject) {
+          this.onGround = true;
+          // Keep controls responsive while standing on objects above planet surface.
+          this.velocity.addScaledVector(moveForce, delta * 5);
+          this.velocity.multiplyScalar(1 - delta * 5);
+
+          // Jump support when grounded on object colliders.
+          if (this.jumpBuffer > 0) {
+            const jumpDir = this.wrapper.position.clone().normalize();
+            this.velocity.addScaledVector(jumpDir, Config.jumpForce);
+            this.onGround = false;
+            this.jumpBuffer = 0;
           }
         }
       }
@@ -1682,7 +1704,12 @@
         door.position.set(0, BuildingConfig.doorHeight / 2, depth / 2 + BuildingConfig.doorZOffset);
         group.add(door);
 
-        const collider = new BoxCollider(new THREE.Vector3(width, height, depth), new THREE.Vector3(0, height / 2, 0));
+        // Include roof in collision so player can walk on top area.
+        const totalHeight = height + BuildingConfig.roofHeight;
+        const collider = new BoxCollider(
+          new THREE.Vector3(width, totalHeight, depth),
+          new THREE.Vector3(0, totalHeight / 2, 0)
+        );
 
         // Set position and rotation BEFORE super() so WorldObject.position reference is correct
         group.position.copy(position);
