@@ -110,6 +110,210 @@
       punchDuration: 0.5 // パンチアニメーションの合計時間(秒)
     };
 
+    const GrassConfig = {
+      count: 50000, // インスタンス数
+      maxAttemptsMultiplier: 6, // 生成試行回数の倍率
+      noiseScale: 2.2, // 島の大きさ
+      densityMin: 0.02, // 最小密度
+      densityMax: 1.0, // 最大密度
+      islandBias: 0.35, // 島の出現頻度（低いほど密）
+      wrapU: 64, // 経度方向のノイズラップ
+      wrapV: 32, // 緯度方向のノイズラップ
+      clumpCount: 7, // 1株あたりのブレード数
+      clumpRadius: 0.5, // 1株の広がり
+      bladeWidth: 0.05, // ブレード幅の半分
+      bladeHeight: 0.6, // ブレード高さの基準
+      bladeHeightJitter: 0.2, // ブレード高さのばらつき
+      bladeLeanRange: 0.2, // 先端の傾き
+      materialColor: 0x4a7c3f, // 芝の色
+      colorBase: 0xFabf4b, // 色のベース
+      colorJitter: 0.1, // 色のばらつき
+      scaleMin: 0.5, // スケール最小
+      scaleMax: 1.0, // スケール最大
+      lodMinDist: 20.0, // LOD開始距離
+      lodMaxDist: 120.0, // LOD終了距離
+      lodMinDensity: 0.05, // LODでの最低密度
+      swaySpeed1: 1.5, // 揺れの速度1
+      swaySpeed2: 3.0, // 揺れの速度2
+      swayAmp1: 0.1, // 揺れの強さ1
+      swayAmp2: 0.05, // 揺れの強さ2
+      swayFreq1X: 0.5, // 揺れの空間周波数X1
+      swayFreq1Z: 0.5, // 揺れの空間周波数Z1
+      swayFreq2X: 2.0, // 揺れの空間周波数X2
+      swayFreq2Z: 1.5 // 揺れの空間周波数Z2
+    };
+
+    const WorldGenConfig = {
+      treeCount: 50, // 木の生成数
+      rockCount: 30, // 岩の生成数
+      rockSizeMin: 0.5, // 岩サイズ最小
+      rockSizeMax: 2.0, // 岩サイズ最大
+      buildingCount: 10 // 建物の生成数
+    };
+
+    const TreeConfig = {
+      trunkTop: 0.2, // 幹の上半径
+      trunkBottom: 0.4, // 幹の下半径
+      trunkHeight: 2, // 幹の高さ
+      trunkSegments: 8, // 幹の分割数
+      trunkColor: 0x8B4513, // 幹の色
+      trunkY: 1.0, // 幹のY位置
+      leavesRadius: 1.5, // 葉の半径
+      leavesHeight: 3, // 葉の高さ
+      leavesSegments: 8, // 葉の分割数
+      leavesColor: 0x228b22, // 葉の色
+      leaves1Y: 2.5, // 葉レイヤー1のY
+      leaves2Scale: 0.8, // 葉レイヤー2のスケール
+      leaves2Y: 3.5, // 葉レイヤー2のY
+      colliderSize: new THREE.Vector3(0.5, 2, 0.5), // 当たり判定サイズ
+      colliderOffset: new THREE.Vector3(0, 1, 0) // 当たり判定オフセット
+    };
+
+    const RockConfig = {
+      color: 0x808080, // 岩の色
+      colliderScale: 1.5 // 当たり判定のサイズ倍率
+    };
+
+    const BuildingConfig = {
+      width: 4, // 建物の幅
+      height: 3, // 建物の高さ
+      depth: 4, // 建物の奥行き
+      wallColor: 0xccaa88, // 壁の色
+      roofColor: 0x883333, // 屋根の色
+      roofHeight: 2, // 屋根の高さ
+      roofSegments: 4, // 屋根の分割数
+      roofY: 1, // 屋根の持ち上げ量
+      roofRot: Math.PI / 4, // 屋根の回転
+      doorWidth: 1, // ドア幅
+      doorHeight: 2, // ドア高さ
+      doorColor: 0x442200, // ドア色
+      doorZOffset: 0.01 // ドアのZオフセット
+    };
+
+    const NPCConfig = {
+      nearSpawnCount: 5, // 近距離スポーン数
+      nearSpread: 0.1, // 近距離スポーンの角度幅
+      nearSpreadJitter: 0.1, // 近距離スポーンの乱数幅
+      randomSpawnCount: 15, // ランダムスポーン数
+      startHeightScale: 1.05 // 初期高度倍率
+    };
+
+    const LightingConfig = {
+      ambientColor: 0xffffff, // 環境光カラー
+      ambientIntensity: 0.4, // 環境光強度
+      dirColor: 0xfff5e6, // 平行光カラー
+      dirIntensity: 1.2, // 平行光強度
+      dirPos: new THREE.Vector3(50, 100, 50), // 平行光位置
+      shadowLeft: -100, // 影カメラ左
+      shadowRight: 100, // 影カメラ右
+      shadowTop: 100, // 影カメラ上
+      shadowBottom: -100, // 影カメラ下
+      shadowMapSize: 2048 // 影マップ解像度
+    };
+
+    const SkyConfig = {
+      radiusMultiplier: 4.0, // 空の半径倍率
+      widthSegments: 64, // 空ジオメトリ横分割
+      heightSegments: 64, // 空ジオメトリ縦分割
+      dayColor: { r: 0.4, g: 0.7, b: 1.0 }, // 昼の色
+      sunsetColor: { r: 1.0, g: 0.6, b: 0.3 }, // 夕焼け色
+      nightColor: { r: 0.0, g: 0.0, b: 0.05 }, // 夜の色
+      sunGlowPow: 1024.0, // 太陽グローの指数
+      sunGlowIntensity: 1.5, // 太陽グローの強度
+      scatterPow: 1.5, // 散乱の強さ
+      alphaMixMin: 0.1, // アルファ最小
+      alphaMixMax: 1.0, // アルファ最大
+      alphaScatterPow: 0.5, // アルファの散乱指数
+      nightFadeThreshold: 0.4, // 夜側のフェードしきい値
+      nightFadeMul: 2.0, // 夜側のフェード倍率
+      sunSpeed: 0.05, // 太陽の回転速度
+      sunDistance: 10000, // 太陽の距離
+      sunLightIntensity: 1.2 // 太陽光強度
+    };
+
+    const StarsConfig = {
+      count: 5000, // 星の数
+      radiusMultiplier: 5.0, // 星の半径倍率
+      color: 0xffffff, // 星の色
+      size: 2.0, // 星のサイズ
+      opacity: 1.0, // 星の透明度
+      renderOrder: -300 // 描画順
+    };
+
+    const CloudsConfig = {
+      count: 10, // 雲の数
+      baseRadiusMultiplier: 5.0, // 雲の基準高度倍率
+      altitudeJitter: 30, // 高度のばらつき
+      geoRadius: 15, // 雲ジオの半径
+      geoDetail: 0, // 雲ジオの分割
+      color: 0xffffff, // 雲の色
+      opacity: 0.8, // 雲の透明度
+      blobsMin: 3, // 塊の最小数
+      blobsVar: 4, // 塊の追加数
+      blobSpreadX: 25, // 塊の散らばりX
+      blobSpreadY: 25, // 塊の散らばりY
+      blobSpreadZ: 10, // 塊の散らばりZ
+      blobScaleMin: 0.6, // 塊の最小スケール
+      blobScaleMax: 1.4 // 塊の最大スケール
+    };
+
+    const HandAnimConfig = {
+      rightPos: new THREE.Vector3(0.2, -0.2, -0.35), // 右手の初期位置
+      leftPos: new THREE.Vector3(-0.2, -0.2, -0.35), // 左手の初期位置
+      rightRot: new THREE.Vector3(0.4, 0.3, Math.PI - 1.2), // 右手の初期回転
+      leftRot: new THREE.Vector3(0.4, -0.3, -Math.PI + 1.2), // 左手の初期回転
+      baseY: -0.2, // 手の基準Y
+      bobSpeedWalk: 8, // 歩行時のボブ速度
+      bobSpeedSprint: 12, // ダッシュ時のボブ速度
+      bobY: 0.02, // ボブの上下振幅
+      bobX: 0.01, // ボブの左右振幅
+      idleSway: 0.005, // 待機時の揺れ
+      airSpinSpeed: 4.0, // 空中回転の速度
+      airX: 0.05, // 空中のX振幅
+      airY: 0.08, // 空中のY振幅
+      airZBase: -0.1, // 空中のZ基準
+      airZ: 0.12, // 空中のZ振幅
+      airRotX: 0.25, // 空中のX回転
+      airRotY: 0.18, // 空中のY回転
+      airGroundEpsilon: 0.05 // 地面判定の余裕
+    };
+
+    const MeteorConfig = {
+      coreRadius: 5.0, // 隕石コア半径
+      coreSegments: 8, // 隕石コア分割
+      trailRadius: 4.0, // トレイル半径
+      trailLength: 80, // トレイル長さ
+      trailSegments: 8, // トレイル分割
+      trailOpacity: 0.8, // トレイル不透明度
+      dirJitter: 0.3, // 進行方向の揺らぎ
+      speedMin: 10, // 最小速度
+      speedMax: 20, // 最大速度
+      coreSpinZ: 10, // コアのZ回転速度
+      coreSpinY: 5, // コアのY回転速度
+      spawnInterval: 5.0, // スポーン間隔
+      spawnRadiusOffset: 100, // スポーン半径の追加
+      playerHitRadius: 1.0, // プレイヤー当たり半径
+      npcHitRadius: 0.9, // NPC当たり半径
+      alienHitRadius: 1.0, // エイリアン当たり半径
+      alienMaxCount: 15, // エイリアン上限
+      witnessRange: 30 // 目撃者の範囲
+    };
+
+    const ExplosionConfig = {
+      maxLife: 1.2, // 爆発の寿命
+      flashRadius: 2, // フラッシュ半径
+      flashSegments: 16, // フラッシュ分割数
+      flashScale: 15.0, // フラッシュ拡大倍率
+      flashFade: 3.0, // フラッシュのフェード速度
+      particleCount: 60, // 粒子数
+      particleSize: 2, // 粒子サイズ
+      particleSpeedMin: 10, // 粒子の最小速度
+      particleSpeedMax: 50, // 粒子の最大速度
+      particleUpBias: 0.2, // 上方向バイアス
+      particleUpRange: 0.5, // 上方向のばらつき
+      gravity: new THREE.Vector3(0, -60, 0) // 爆発の重力
+    };
+
     // --- Math Helpers ---
     function closestPointOnSegment(point, start, end) {
       const ba = new THREE.Vector3().subVectors(end, start);
@@ -1381,30 +1585,30 @@
         const group = new THREE.Group();
 
         // Trunk
-        const trunkGeo = new THREE.CylinderGeometry(0.2, 0.4, 2, 8);
-        const trunkMat = new THREE.MeshStandardMaterial({ color: 0x8B4513 });
+        const trunkGeo = new THREE.CylinderGeometry(TreeConfig.trunkTop, TreeConfig.trunkBottom, TreeConfig.trunkHeight, TreeConfig.trunkSegments);
+        const trunkMat = new THREE.MeshStandardMaterial({ color: TreeConfig.trunkColor });
         const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-        trunk.position.y = 1.0;
+        trunk.position.y = TreeConfig.trunkY;
         trunk.castShadow = true;
         group.add(trunk);
 
         // Leaves (Multiple layers)
-        const leavesGeo = new THREE.ConeGeometry(1.5, 3, 8);
-        const leavesMat = new THREE.MeshStandardMaterial({ color: 0x228b22 });
+        const leavesGeo = new THREE.ConeGeometry(TreeConfig.leavesRadius, TreeConfig.leavesHeight, TreeConfig.leavesSegments);
+        const leavesMat = new THREE.MeshStandardMaterial({ color: TreeConfig.leavesColor });
 
         const l1 = new THREE.Mesh(leavesGeo, leavesMat);
-        l1.position.y = 2.5;
+        l1.position.y = TreeConfig.leaves1Y;
         l1.castShadow = true;
         group.add(l1);
 
         const l2 = new THREE.Mesh(leavesGeo, leavesMat);
-        l2.scale.set(0.8, 0.8, 0.8);
-        l2.position.y = 3.5;
+        l2.scale.set(TreeConfig.leaves2Scale, TreeConfig.leaves2Scale, TreeConfig.leaves2Scale);
+        l2.position.y = TreeConfig.leaves2Y;
         l2.castShadow = true;
         group.add(l2);
 
         // Collider
-        const collider = new BoxCollider(new THREE.Vector3(0.5, 2, 0.5), new THREE.Vector3(0, 1, 0));
+        const collider = new BoxCollider(TreeConfig.colliderSize.clone(), TreeConfig.colliderOffset.clone());
 
         // Set position and rotation BEFORE super()
         group.position.copy(position);
@@ -1420,7 +1624,7 @@
         const group = new THREE.Group();
 
         const geo = new THREE.DodecahedronGeometry(size, 0);
-        const mat = new THREE.MeshStandardMaterial({ color: 0x808080 });
+        const mat = new THREE.MeshStandardMaterial({ color: RockConfig.color });
         const mesh = new THREE.Mesh(geo, mat);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
@@ -1430,7 +1634,11 @@
 
         group.add(mesh);
 
-        const collider = new BoxCollider(new THREE.Vector3(size * 1.5, size * 1.5, size * 1.5));
+        const collider = new BoxCollider(new THREE.Vector3(
+          size * RockConfig.colliderScale,
+          size * RockConfig.colliderScale,
+          size * RockConfig.colliderScale
+        ));
 
         // Set position and rotation BEFORE super()
         group.position.copy(position);
@@ -1445,13 +1653,13 @@
       constructor(position) {
         const group = new THREE.Group();
 
-        const width = 4;
-        const height = 3;
-        const depth = 4;
+        const width = BuildingConfig.width;
+        const height = BuildingConfig.height;
+        const depth = BuildingConfig.depth;
 
         // Walls
         const geo = new THREE.BoxGeometry(width, height, depth);
-        const mat = new THREE.MeshStandardMaterial({ color: 0xccaa88 });
+        const mat = new THREE.MeshStandardMaterial({ color: BuildingConfig.wallColor });
         const walls = new THREE.Mesh(geo, mat);
         walls.position.y = height / 2;
         walls.castShadow = true;
@@ -1459,19 +1667,19 @@
         group.add(walls);
 
         // Roof
-        const roofGeo = new THREE.ConeGeometry(width * 0.8, 2, 4);
-        const roofMat = new THREE.MeshStandardMaterial({ color: 0x883333 });
+        const roofGeo = new THREE.ConeGeometry(width * 0.8, BuildingConfig.roofHeight, BuildingConfig.roofSegments);
+        const roofMat = new THREE.MeshStandardMaterial({ color: BuildingConfig.roofColor });
         const roof = new THREE.Mesh(roofGeo, roofMat);
-        roof.position.y = height + 1;
-        roof.rotation.y = Math.PI / 4;
+        roof.position.y = height + BuildingConfig.roofY;
+        roof.rotation.y = BuildingConfig.roofRot;
         roof.castShadow = true;
         group.add(roof);
 
         // Door
-        const doorGeo = new THREE.PlaneGeometry(1, 2);
-        const doorMat = new THREE.MeshStandardMaterial({ color: 0x442200 });
+        const doorGeo = new THREE.PlaneGeometry(BuildingConfig.doorWidth, BuildingConfig.doorHeight);
+        const doorMat = new THREE.MeshStandardMaterial({ color: BuildingConfig.doorColor });
         const door = new THREE.Mesh(doorGeo, doorMat);
-        door.position.set(0, 1, depth / 2 + 0.01);
+        door.position.set(0, BuildingConfig.doorHeight / 2, depth / 2 + BuildingConfig.doorZOffset);
         group.add(door);
 
         const collider = new BoxCollider(new THREE.Vector3(width, height, depth), new THREE.Vector3(0, height / 2, 0));
@@ -1495,8 +1703,8 @@
 
         // Core
         // Core (Size 10x: 0.5 -> 5.0)
-        const coreRadius = 5.0;
-        const coreGeo = new THREE.SphereGeometry(coreRadius, 8, 8);
+        const coreRadius = MeteorConfig.coreRadius;
+        const coreGeo = new THREE.SphereGeometry(coreRadius, MeteorConfig.coreSegments, MeteorConfig.coreSegments);
         const coreMat = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
         this.core = new THREE.Mesh(coreGeo, coreMat);
         this.mesh.add(this.core);
@@ -1504,11 +1712,11 @@
 
         // Trail (Size 10x: 0.4 -> 4.0, Length 8 -> 80)
         // Adjust orientation: Rotate X -PI/2 points Tip to -Z (Backwards)
-        const trailH = 80;
-        const trailGeo = new THREE.ConeGeometry(4.0, trailH, 8);
+        const trailH = MeteorConfig.trailLength;
+        const trailGeo = new THREE.ConeGeometry(MeteorConfig.trailRadius, trailH, MeteorConfig.trailSegments);
         trailGeo.rotateX(-Math.PI / 2);
         trailGeo.translate(0, 0, -trailH / 2);
-        const trailMat = new THREE.MeshBasicMaterial({ color: 0xff4400, transparent: true, opacity: 0.8 });
+        const trailMat = new THREE.MeshBasicMaterial({ color: 0xff4400, transparent: true, opacity: MeteorConfig.trailOpacity });
         this.trail = new THREE.Mesh(trailGeo, trailMat);
         this.mesh.add(this.trail);
 
@@ -1516,12 +1724,12 @@
 
         // Velocity towards planet center
         const dir = this.mesh.position.clone().normalize().negate();
-        dir.x += (Math.random() - 0.5) * 0.3;
-        dir.y += (Math.random() - 0.5) * 0.3;
-        dir.z += (Math.random() - 0.5) * 0.3;
+        dir.x += (Math.random() - 0.5) * MeteorConfig.dirJitter;
+        dir.y += (Math.random() - 0.5) * MeteorConfig.dirJitter;
+        dir.z += (Math.random() - 0.5) * MeteorConfig.dirJitter;
         dir.normalize();
 
-        const speed = 10 + Math.random() * 10;
+        const speed = MeteorConfig.speedMin + Math.random() * (MeteorConfig.speedMax - MeteorConfig.speedMin);
         this.velocity = dir.multiplyScalar(speed);
 
         // Orient mesh to velocity
@@ -1552,8 +1760,8 @@
         }
 
         // Rotate core for effect
-        this.core.rotation.z += delta * 10;
-        this.core.rotation.y += delta * 5;
+        this.core.rotation.z += delta * MeteorConfig.coreSpinZ;
+        this.core.rotation.y += delta * MeteorConfig.coreSpinY;
 
         // Ground check (Spherical)
         if (this.mesh.position.length() < Config.planetRadius) {
@@ -1577,18 +1785,18 @@
         this.particles = [];
         this.isDead = false;
         this.lifeTime = 0;
-        this.maxLife = 1.2; // Slightly longer life
+        this.maxLife = ExplosionConfig.maxLife; // Slightly longer life
 
         // 1. Central Flash (Shockwave)
-        const flashGeo = new THREE.SphereGeometry(2, 16, 16);
+        const flashGeo = new THREE.SphereGeometry(ExplosionConfig.flashRadius, ExplosionConfig.flashSegments, ExplosionConfig.flashSegments);
         const flashMat = new THREE.MeshBasicMaterial({ color: 0xffffaa, transparent: true, opacity: 1.0 });
         this.flash = new THREE.Mesh(flashGeo, flashMat);
         this.flash.position.copy(position);
         this.scene.add(this.flash);
 
         // 2. Debris Particles
-        const particleCount = 60; // Increased count
-        const geometry = new THREE.BoxGeometry(2, 2, 2);
+        const particleCount = ExplosionConfig.particleCount; // Increased count
+        const geometry = new THREE.BoxGeometry(ExplosionConfig.particleSize, ExplosionConfig.particleSize, ExplosionConfig.particleSize);
 
         // Colors: Red, Orange, Yellow
         const colors = [0xff4400, 0xffaa00, 0xffff00];
@@ -1600,10 +1808,10 @@
           mesh.position.copy(position);
 
           // Random velocity outward (Explosive!)
-          const speed = 10 + Math.random() * 40;
+          const speed = ExplosionConfig.particleSpeedMin + Math.random() * (ExplosionConfig.particleSpeedMax - ExplosionConfig.particleSpeedMin);
           const velocity = new THREE.Vector3(
             (Math.random() - 0.5),
-            (Math.random() * 0.5 + 0.2), // Upward bias
+            (Math.random() * ExplosionConfig.particleUpRange + ExplosionConfig.particleUpBias), // Upward bias
             (Math.random() - 0.5)
           ).normalize().multiplyScalar(speed);
 
@@ -1624,13 +1832,13 @@
 
         // Flash Update: Expand and Fade
         if (this.flash) {
-          const flashScale = 1.0 + progress * 15.0; // Expand rapidly
+          const flashScale = 1.0 + progress * ExplosionConfig.flashScale; // Expand rapidly
           this.flash.scale.setScalar(flashScale);
-          this.flash.material.opacity = Math.max(0, 1.0 - progress * 3.0); // Fade quick
+          this.flash.material.opacity = Math.max(0, 1.0 - progress * ExplosionConfig.flashFade); // Fade quick
         }
 
         // Particle Update
-        const gravity = new THREE.Vector3(0, -60, 0); // Heavier gravity
+        const gravity = ExplosionConfig.gravity.clone(); // Heavier gravity
         for (const p of this.particles) {
           p.velocity.addScaledVector(gravity, delta);
           p.mesh.position.addScaledVector(p.velocity, delta);
@@ -1850,14 +2058,14 @@
         // Keeping environment map for reflections only until fully dynamic
 
 
-        this.amLight = new THREE.AmbientLight(0xffffff, 0.4);
+        this.amLight = new THREE.AmbientLight(LightingConfig.ambientColor, LightingConfig.ambientIntensity);
         this.scene.add(this.amLight);
-        this.dirLight = new THREE.DirectionalLight(0xfff5e6, 1.2);
-        this.dirLight.position.set(50, 100, 50);
+        this.dirLight = new THREE.DirectionalLight(LightingConfig.dirColor, LightingConfig.dirIntensity);
+        this.dirLight.position.copy(LightingConfig.dirPos);
         this.dirLight.castShadow = true;
-        this.dirLight.shadow.camera.left = -100; this.dirLight.shadow.camera.right = 100;
-        this.dirLight.shadow.camera.top = 100; this.dirLight.shadow.camera.bottom = -100;
-        this.dirLight.shadow.mapSize.width = 2048; this.dirLight.shadow.mapSize.height = 2048;
+        this.dirLight.shadow.camera.left = LightingConfig.shadowLeft; this.dirLight.shadow.camera.right = LightingConfig.shadowRight;
+        this.dirLight.shadow.camera.top = LightingConfig.shadowTop; this.dirLight.shadow.camera.bottom = LightingConfig.shadowBottom;
+        this.dirLight.shadow.mapSize.width = LightingConfig.shadowMapSize; this.dirLight.shadow.mapSize.height = LightingConfig.shadowMapSize;
         this.scene.add(this.dirLight);
 
         const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
@@ -1891,7 +2099,7 @@
 
       initWorldObjects() {
         // Trees
-        for (let i = 0; i < 50; i++) {
+        for (let i = 0; i < WorldGenConfig.treeCount; i++) {
           const pos = this.getRandomSurfacePosition();
           const tree = new Tree(pos);
           this.scene.add(tree.mesh);
@@ -1899,15 +2107,16 @@
         }
 
         // Rocks
-        for (let i = 0; i < 30; i++) {
+        for (let i = 0; i < WorldGenConfig.rockCount; i++) {
           const pos = this.getRandomSurfacePosition();
-          const rock = new Rock(pos, 0.5 + Math.random() * 1.5);
+          const rockSize = WorldGenConfig.rockSizeMin + Math.random() * (WorldGenConfig.rockSizeMax - WorldGenConfig.rockSizeMin);
+          const rock = new Rock(pos, rockSize);
           this.scene.add(rock.mesh);
           this.objects.push(rock);
         }
 
         // Buildings
-        for (let i = 0; i < 10; i++) {
+        for (let i = 0; i < WorldGenConfig.buildingCount; i++) {
           const pos = this.getRandomSurfacePosition();
           const building = new Building(pos);
           this.scene.add(building.mesh);
@@ -1919,12 +2128,12 @@
         // Spawn some NPCs near the player's starting position (top of sphere)
         const playerStartUp = new THREE.Vector3(0, 1, 0); // Player starts at top
 
-        for (let i = 0; i < 5; i++) {
+        for (let i = 0; i < NPCConfig.nearSpawnCount; i++) {
           // Slightly offset from top of sphere
-          const angle = (i / 5) * Math.PI * 2;
-          const spread = 0.1; // How far from the pole (in radians)
+          const angle = (i / NPCConfig.nearSpawnCount) * Math.PI * 2;
+          const spread = NPCConfig.nearSpread; // How far from the pole (in radians)
           const theta = angle;
-          const phi = spread + Math.random() * 0.1;
+          const phi = spread + Math.random() * NPCConfig.nearSpreadJitter;
 
           const x = Config.planetRadius * Math.sin(phi) * Math.cos(theta);
           const y = Config.planetRadius * Math.cos(phi);
@@ -1937,7 +2146,7 @@
         }
 
         // Spawn additional NPCs randomly across the planet
-        for (let i = 0; i < 15; i++) {
+        for (let i = 0; i < NPCConfig.randomSpawnCount; i++) {
           const pos = this.getRandomSurfacePosition();
           const npc = new NPC(this.scene, pos);
           this.agents.push(npc);
@@ -2034,19 +2243,19 @@
 
         // Right hand (blue for debug) - palm faces inward (toward center) and slightly down
         this.rightHand = createHand(false, debugBlue);
-        this.rightHand.position.set(0.2, -0.2, -0.35);
+        this.rightHand.position.copy(HandAnimConfig.rightPos);
         // Rotate: flip palm inward by adding PI to Z rotation
-        this.rightHand.rotation.set(0.4, 0.3, Math.PI - 1.2);
+        this.rightHand.rotation.set(HandAnimConfig.rightRot.x, HandAnimConfig.rightRot.y, HandAnimConfig.rightRot.z);
         this.handsGroup.add(this.rightHand);
 
         // Left hand (skin color) - palm faces inward and slightly down
         this.leftHand = createHand(true, skinColor);
-        this.leftHand.position.set(-0.2, -0.2, -0.35);
-        this.leftHand.rotation.set(0.4, -0.3, -Math.PI + 1.2);
+        this.leftHand.position.copy(HandAnimConfig.leftPos);
+        this.leftHand.rotation.set(HandAnimConfig.leftRot.x, HandAnimConfig.leftRot.y, HandAnimConfig.leftRot.z);
         this.handsGroup.add(this.leftHand);
 
         // Store base positions for animation
-        this.handBaseY = -0.2;
+        this.handBaseY = HandAnimConfig.baseY;
         this.handBobPhase = 0;
       }
 
@@ -2073,19 +2282,19 @@
             float sunDot = dot(viewDirection, sunDir);
             
             // Atmosphere Colors
-            vec3 dayColor = vec3(0.4, 0.7, 1.0); // Nice Blue
-            vec3 sunsetColor = vec3(1.0, 0.6, 0.3); // Orange
-            vec3 nightColor = vec3(0.0, 0.0, 0.05); // Dark
+            vec3 dayColor = vec3(${SkyConfig.dayColor.r}, ${SkyConfig.dayColor.g}, ${SkyConfig.dayColor.b}); // Nice Blue
+            vec3 sunsetColor = vec3(${SkyConfig.sunsetColor.r}, ${SkyConfig.sunsetColor.g}, ${SkyConfig.sunsetColor.b}); // Orange
+            vec3 nightColor = vec3(${SkyConfig.nightColor.r}, ${SkyConfig.nightColor.g}, ${SkyConfig.nightColor.b}); // Dark
 
             // Light scattering approximation
             float scatter = (sunDot + 1.0) / 2.0; // 0 (anti-sun) to 1 (sun)
             
             // Sun Glare (Mie Scattering approximation)
-            float sunGlow = pow(max(0.0, sunDot), 1024.0) * 1.5;
+            float sunGlow = pow(max(0.0, sunDot), float(${SkyConfig.sunGlowPow})) * float(${SkyConfig.sunGlowIntensity});
             
             // Atmosphere gradient based on scatter
             // Brighter near sun, darker away
-            vec3 atmosColor = mix(nightColor, dayColor, pow(scatter, 1.5));
+            vec3 atmosColor = mix(nightColor, dayColor, pow(scatter, float(${SkyConfig.scatterPow})));
             
             // Add sunset color in the transition zone (dot product near 0 but slightly positive?)
             // Actually, for a global sky sphere, "sunset" is a band at 90 degrees from sun?
@@ -2094,10 +2303,10 @@
             // To allow stars to show through at night (away from sun)
             // We control Alpha.
             // Alpha is high near Sun, low away from Sun.
-            float alpha = mix(0.1, 1.0, pow(scatter, 0.5)); // Never fully transparent to keep some atmosphere feel
+            float alpha = mix(float(${SkyConfig.alphaMixMin}), float(${SkyConfig.alphaMixMax}), pow(scatter, float(${SkyConfig.alphaScatterPow}))); // Never fully transparent to keep some atmosphere feel
             
             // Adjust alpha lower for purely night side
-            if (scatter < 0.4) alpha = scatter * 2.0; // Fade out to transparent at night side
+            if (scatter < float(${SkyConfig.nightFadeThreshold})) alpha = scatter * float(${SkyConfig.nightFadeMul}); // Fade out to transparent at night side
 
             gl_FragColor = vec4(atmosColor + vec3(1.0, 1.0, 0.9) * sunGlow, alpha);
           }
@@ -2107,7 +2316,11 @@
           sunPosition: { value: new THREE.Vector3() }
         };
 
-        const skyGeo = new THREE.SphereGeometry(Config.planetRadius * 4.0, 64, 64);
+        const skyGeo = new THREE.SphereGeometry(
+          Config.planetRadius * SkyConfig.radiusMultiplier,
+          SkyConfig.widthSegments,
+          SkyConfig.heightSegments
+        );
         const skyMat = new THREE.ShaderMaterial({
           vertexShader: vertexShader,
           fragmentShader: fragmentShader,
@@ -2126,10 +2339,10 @@
 
         this.refreshSun = (time) => {
           // Orbit the sun around the planet
-          const speed = 0.05;
+          const speed = SkyConfig.sunSpeed;
           const theta = time * speed;
 
-          const distance = 10000;
+          const distance = SkyConfig.sunDistance;
           const x = Math.cos(theta) * distance;
           const y = Math.sin(theta) * distance;
 
@@ -2148,7 +2361,7 @@
             // We just let the light shine from the sun direction.
             // Shadows will handle the "Night" on the back of the planet.
 
-            this.dirLight.intensity = 1.2;
+            this.dirLight.intensity = SkyConfig.sunLightIntensity;
           }
 
           // Debug Stars: Move them with the sky? No, stars are fixed in universe.
@@ -2158,11 +2371,11 @@
 
       initStars() {
         const starGeo = new THREE.BufferGeometry();
-        const starCount = 5000;
+        const starCount = StarsConfig.count;
         const pos = [];
         for (let i = 0; i < starCount; i++) {
           // Stars far away
-          const r = Config.planetRadius * 5.0; // 1000
+          const r = Config.planetRadius * StarsConfig.radiusMultiplier; // 1000
           const theta = Math.random() * Math.PI * 2;
           const phi = Math.acos(2 * Math.random() - 1);
           const x = r * Math.sin(phi) * Math.cos(theta);
@@ -2173,17 +2386,17 @@
         starGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
 
         this.starMat = new THREE.PointsMaterial({
-          color: 0xffffff,
-          size: 2.0,
+          color: StarsConfig.color,
+          size: StarsConfig.size,
           transparent: true,
-          opacity: 1.0,
+          opacity: StarsConfig.opacity,
           fog: false,
           // Stars should be behind everything
           // But since sky is transparent, render order matters.
         });
 
         this.stars = new THREE.Points(starGeo, this.starMat);
-        this.stars.renderOrder = -300; // Furthest back
+        this.stars.renderOrder = StarsConfig.renderOrder; // Furthest back
         this.scene.add(this.stars);
       }
 
@@ -2191,21 +2404,22 @@
         this.clouds = new THREE.Group();
         this.scene.add(this.clouds);
 
-        const cloudGeo = new THREE.IcosahedronGeometry(15, 0);
+        const cloudGeo = new THREE.IcosahedronGeometry(CloudsConfig.geoRadius, CloudsConfig.geoDetail);
         const cloudMat = new THREE.MeshStandardMaterial({
-          color: 0xffffff,
+          color: CloudsConfig.color,
           flatShading: true,
-          opacity: 0.8,
+          opacity: CloudsConfig.opacity,
           transparent: true,
           side: THREE.DoubleSide
         });
 
-        const cloudCount = 10;
+        const cloudCount = CloudsConfig.count;
         for (let i = 0; i < cloudCount; i++) {
           const cloudGroup = new THREE.Group();
 
           // Random position on sphere shell
-          const r = Config.planetRadius * 5.0 + (Math.random() - 0.5) * 30; // Altitude vary
+          const r = Config.planetRadius * CloudsConfig.baseRadiusMultiplier +
+            (Math.random() - 0.5) * CloudsConfig.altitudeJitter; // Altitude vary
           const theta = Math.random() * Math.PI * 2;
           const phi = Math.acos(2 * Math.random() - 1);
 
@@ -2219,16 +2433,16 @@
           cloudGroup.lookAt(0, 0, 0); // Z points to center
 
           // Create blobs
-          const blobs = 3 + Math.floor(Math.random() * 4);
+          const blobs = CloudsConfig.blobsMin + Math.floor(Math.random() * CloudsConfig.blobsVar);
           for (let j = 0; j < blobs; j++) {
             const mesh = new THREE.Mesh(cloudGeo, cloudMat);
             // Spread blobs flatly
             mesh.position.set(
-              (Math.random() - 0.5) * 25,
-              (Math.random() - 0.5) * 25,
-              (Math.random() - 0.5) * 10
+              (Math.random() - 0.5) * CloudsConfig.blobSpreadX,
+              (Math.random() - 0.5) * CloudsConfig.blobSpreadY,
+              (Math.random() - 0.5) * CloudsConfig.blobSpreadZ
             );
-            const scale = 0.6 + Math.random() * 0.8;
+            const scale = CloudsConfig.blobScaleMin + Math.random() * (CloudsConfig.blobScaleMax - CloudsConfig.blobScaleMin);
             mesh.scale.setScalar(scale);
             mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
             cloudGroup.add(mesh);
@@ -2340,7 +2554,7 @@
 
         // NPCs
         const skinColors = [0xffe0bd, 0xefcaab, 0x8d5524, 0xc68642];
-        for (let i = 0; i < 10; i++) {
+        for (let i = 0; i < NPCConfig.randomSpawnCount; i++) {
           // Random Point on Sphere Surface
           const theta = Math.random() * Math.PI * 2;
           const phi = Math.acos(2 * Math.random() - 1);
@@ -2357,7 +2571,7 @@
 
           // Note: NPC class expects position.
           // We need slightly above surface? NPC handles grounding.
-          position.multiplyScalar(1.05); // Start slightly in air
+          position.multiplyScalar(NPCConfig.startHeightScale); // Start slightly in air
 
           const npc = new NPC(this.scene, position);
           npc.body.material.color.setHex(skinColors[Math.floor(Math.random() * skinColors.length)]);
@@ -2367,7 +2581,7 @@
       }
 
       initGrass() {
-        const grassCount = 50000;
+        const grassCount = GrassConfig.count;
         const dummy = new THREE.Object3D();
 
         // Build Clump Geometry
@@ -2390,20 +2604,24 @@
             const phase = Math.random();
 
             // Vertices
-            const x0 = -0.05 * cos - 0 * sin + ox;
-            const z0 = -0.05 * sin + 0 * cos + oz;
-            const x1 = 0.05 * cos - 0 * sin + ox;
-            const z1 = 0.05 * sin + 0 * cos + oz;
+            const x0 = -GrassConfig.bladeWidth * cos - 0 * sin + ox;
+            const z0 = -GrassConfig.bladeWidth * sin + 0 * cos + oz;
+            const x1 = GrassConfig.bladeWidth * cos - 0 * sin + ox;
+            const z1 = GrassConfig.bladeWidth * sin + 0 * cos + oz;
             const x2 = 0 * cos - 0 * sin + ox;
             const z2 = 0 * sin + 0 * cos + oz;
 
             // Tip lean
-            const leanX = (Math.random() - 0.5) * 0.2;
-            const leanZ = (Math.random() - 0.5) * 0.2;
+            const leanX = (Math.random() - 0.5) * GrassConfig.bladeLeanRange;
+            const leanZ = (Math.random() - 0.5) * GrassConfig.bladeLeanRange;
 
             positions.push(x0, 0, z0);
             positions.push(x1, 0, z1);
-            positions.push(x2 + leanX, 0.6 + (Math.random() * 0.2), z2 + leanZ);
+            positions.push(
+              x2 + leanX,
+              GrassConfig.bladeHeight + (Math.random() * GrassConfig.bladeHeightJitter),
+              z2 + leanZ
+            );
 
             phases.push(phase, phase, phase);
           }
@@ -2415,11 +2633,11 @@
           return geo;
         };
 
-        const geometry = createGrassClumpGeometry(7, 0.5);
+        const geometry = createGrassClumpGeometry(GrassConfig.clumpCount, GrassConfig.clumpRadius);
 
         // Material (DoubleSide for visibility from all angles)
         const material = new THREE.MeshStandardMaterial({
-          color: 0x4a7c3f,
+          color: GrassConfig.materialColor,
           side: THREE.DoubleSide
         });
 
@@ -2448,10 +2666,10 @@
 
                 // --- LOD Logic ---
                 float dist = distance(cameraPosition, instancePos.xyz);
-                float minDist = 20.0;
-                float maxDist = 120.0;
+                float minDist = float(${GrassConfig.lodMinDist});
+                float maxDist = float(${GrassConfig.lodMaxDist});
                 
-                float density = clamp(1.0 - (dist - minDist) / (maxDist - minDist), 0.05, 1.0);
+                float density = clamp(1.0 - (dist - minDist) / (maxDist - minDist), float(${GrassConfig.lodMinDensity}), 1.0);
                 float h = hash(instancePos.xz);
 
     if (h > density) {
@@ -2464,10 +2682,10 @@
 
                 // --- Sway Logic ---
                 float swT = time + bladePhase * 2.0;
-                float sway = sin(swT * 1.5 + instancePos.x * 0.5 + instancePos.z * 0.5) * 0.1;
-    sway += sin(swT * 3.0 + instancePos.x * 2.0 + instancePos.z * 1.5) * 0.05;
+                float sway = sin(swT * float(${GrassConfig.swaySpeed1}) + instancePos.x * float(${GrassConfig.swayFreq1X}) + instancePos.z * float(${GrassConfig.swayFreq1Z})) * float(${GrassConfig.swayAmp1});
+    sway += sin(swT * float(${GrassConfig.swaySpeed2}) + instancePos.x * float(${GrassConfig.swayFreq2X}) + instancePos.z * float(${GrassConfig.swayFreq2Z})) * float(${GrassConfig.swayAmp2});
                 
-                float heightFactor = position.y / 0.6;
+                float heightFactor = position.y / float(${GrassConfig.bladeHeight});
     heightFactor = pow(heightFactor, 2.0);
 
     transformed.x += sway * heightFactor;
@@ -2481,7 +2699,39 @@
         this.grassMesh.castShadow = false;
         this.grassMesh.receiveShadow = true;
 
-        for (let i = 0; i < grassCount; i++) {
+        const hash2 = (x, y) => {
+          let n = x * 157.0 + y * 311.7;
+          n = Math.sin(n) * 43758.5453;
+          return n - Math.floor(n);
+        };
+        const smooth = (t) => t * t * (3 - 2 * t);
+        const noise2Wrap = (u, v, wrapU, wrapV) => {
+          const xi0 = Math.floor(u);
+          const yi0 = Math.floor(v);
+          const xf = u - xi0;
+          const yf = v - yi0;
+          const uSmooth = smooth(xf);
+          const vSmooth = smooth(yf);
+          const xi1 = (xi0 + 1) % wrapU;
+          const yi1 = (yi0 + 1) % wrapV;
+          const x0 = ((xi0 % wrapU) + wrapU) % wrapU;
+          const y0 = ((yi0 % wrapV) + wrapV) % wrapV;
+
+          const n00 = hash2(x0, y0);
+          const n10 = hash2(xi1, y0);
+          const n01 = hash2(x0, yi1);
+          const n11 = hash2(xi1, yi1);
+
+          const nx0 = THREE.MathUtils.lerp(n00, n10, uSmooth);
+          const nx1 = THREE.MathUtils.lerp(n01, n11, uSmooth);
+          return THREE.MathUtils.lerp(nx0, nx1, vSmooth);
+        };
+
+        let placed = 0;
+        let attempts = 0;
+        const maxAttempts = grassCount * GrassConfig.maxAttemptsMultiplier;
+        while (placed < grassCount && attempts < maxAttempts) {
+          attempts++;
           // Spherical Distribution
           const theta = Math.random() * Math.PI * 2;
           const phi = Math.acos(2 * Math.random() - 1);
@@ -2490,6 +2740,16 @@
           const x = r * Math.sin(phi) * Math.cos(theta);
           const y = r * Math.cos(phi);
           const z = r * Math.sin(phi) * Math.sin(theta);
+
+          const u = theta / (Math.PI * 2);
+          const v = phi / Math.PI;
+          const wrapU = GrassConfig.wrapU;
+          const wrapV = GrassConfig.wrapV;
+          let n = noise2Wrap(u * GrassConfig.noiseScale * wrapU, v * GrassConfig.noiseScale * wrapV, wrapU, wrapV);
+          // Bias towards sparse with a few dense "islands"
+          n = Math.pow(Math.max(0, n - GrassConfig.islandBias) / (1 - GrassConfig.islandBias), 2.2);
+          const density = THREE.MathUtils.lerp(GrassConfig.densityMin, GrassConfig.densityMax, n);
+          if (Math.random() > density) continue;
 
           dummy.position.set(x, y, z);
 
@@ -2501,18 +2761,20 @@
           dummy.rotateY(Math.random() * Math.PI * 2);
 
           // Random scale
-          const s = 0.5 + Math.random() * 0.5;
+          const s = GrassConfig.scaleMin + Math.random() * (GrassConfig.scaleMax - GrassConfig.scaleMin);
           dummy.scale.set(s, s, s);
 
           dummy.updateMatrix();
-          this.grassMesh.setMatrixAt(i, dummy.matrix);
+          this.grassMesh.setMatrixAt(placed, dummy.matrix);
 
           // Color Variation
-          const c = new THREE.Color(0xFabf4b);
-          c.offsetHSL(0, 0, (Math.random() - 0.5) * 0.1);
-          this.grassMesh.setColorAt(i, c);
+          const c = new THREE.Color(GrassConfig.colorBase);
+          c.offsetHSL(0, 0, (Math.random() - 0.5) * GrassConfig.colorJitter);
+          this.grassMesh.setColorAt(placed, c);
+          placed++;
         }
 
+        this.grassMesh.count = placed;
         this.grassMesh.instanceMatrix.needsUpdate = true;
         this.grassMesh.instanceColor.needsUpdate = true;
         this.scene.add(this.grassMesh);
@@ -2705,11 +2967,11 @@
         if (this.meteorTimer === undefined) this.meteorTimer = 0;
         this.meteorTimer += delta;
 
-        if (this.meteorTimer > 5.0) {
+        if (this.meteorTimer > MeteorConfig.spawnInterval) {
           this.meteorTimer = 0;
 
           // Random Point on Sphere Shell
-          const spawnRadius = Config.planetRadius + 100;
+          const spawnRadius = Config.planetRadius + MeteorConfig.spawnRadiusOffset;
           const theta = Math.random() * Math.PI * 2;
           const phi = Math.acos(2 * Math.random() - 1);
 
@@ -2732,7 +2994,7 @@
             // Check collision with Player
             if (!this.isGameOver) {
               const playerDist = m.mesh.position.distanceTo(this.player.wrapper.position);
-              if (playerDist < 6.0) { // Meteor radius (5) + Player radius (1.0)
+              if (playerDist < (m.radius + MeteorConfig.playerHitRadius)) { // Meteor radius + Player radius
                 this.isGameOver = true;
                 document.exitPointerLock();
                 const goScreen = document.getElementById('gameover-screen');
@@ -2751,14 +3013,14 @@
               if (agent.isDead || agent.role !== 'civilian') continue;
 
               const dist = m.mesh.position.distanceTo(agent.mesh.position);
-              const hitRadius = 5 + 0.9; // Meteor radius (5) + Agent approximate radius (0.9)
+              const hitRadius = m.radius + MeteorConfig.npcHitRadius; // Meteor radius + Agent approximate radius
 
               if (dist < hitRadius) {
                 // Agent dies
                 this.addMessage(`${agent.name}が死んでしまった！`);
 
                 // Nearby Agent reaction
-                const witness = this.agents.find(n => n !== agent && !n.isDead && n.role === 'civilian' && n.mesh.position.distanceTo(agent.mesh.position) < 30);
+                const witness = this.agents.find(n => n !== agent && !n.isDead && n.role === 'civilian' && n.mesh.position.distanceTo(agent.mesh.position) < MeteorConfig.witnessRange);
                 if (witness) {
                   // Random tragedy lines
                   const lines = [
@@ -2788,7 +3050,7 @@
 
               const agentPos = agent.wrapper ? agent.wrapper.position : agent.mesh.position;
               const dist = m.mesh.position.distanceTo(agentPos);
-              if (dist < 6.0) {
+              if (dist < (m.radius + MeteorConfig.alienHitRadius)) {
                 agent.die();
                 m.isDead = true;
                 break;
@@ -2806,7 +3068,7 @@
             // But checking 'hit ground' via isDead is ambiguous.
             // Simply: If meteor breaks, Alien appears.
             const alienCount = this.agents.filter(a => a.role === 'enemy').length;
-            if (alienCount < 15) {
+            if (alienCount < MeteorConfig.alienMaxCount) {
               const alien = new Alien(this.scene, m.mesh.position.clone());
               this.agents.push(alien);
             }
@@ -3026,41 +3288,41 @@
             this.player.keys.left || this.player.keys.right;
           const isPunching = this.punchState.right.active || this.punchState.left.active || this.isChargingPunch;
           const distFromCenter = this.player.wrapper ? this.player.wrapper.position.length() : Config.planetRadius;
-          const isAirborne = distFromCenter > Config.planetRadius + 0.05;
+          const isAirborne = distFromCenter > Config.planetRadius + HandAnimConfig.airGroundEpsilon;
 
           let bobY = 0, bobX = 0;
           if (isMoving && document.pointerLockElement) {
-            const bobSpeed = this.player.keys.sprint ? 12 : 8;
+            const bobSpeed = this.player.keys.sprint ? HandAnimConfig.bobSpeedSprint : HandAnimConfig.bobSpeedWalk;
             this.handBobPhase += delta * bobSpeed;
-            bobY = Math.sin(this.handBobPhase) * 0.02;
-            bobX = Math.cos(this.handBobPhase * 0.5) * 0.01;
+            bobY = Math.sin(this.handBobPhase) * HandAnimConfig.bobY;
+            bobX = Math.cos(this.handBobPhase * 0.5) * HandAnimConfig.bobX;
           } else {
             // Idle sway
-            bobY = Math.sin(time * 1.5) * 0.005;
+            bobY = Math.sin(time * 1.5) * HandAnimConfig.idleSway;
           }
 
           let airXr = 0, airYr = 0, airZr = 0, airRotXr = 0, airRotYr = 0;
           let airXl = 0, airYl = 0, airZl = 0, airRotXl = 0, airRotYl = 0;
           if (isAirborne && !isPunching) {
             // Air motion: big shoulder circles (crawl-like), reverse direction
-            const t = -time * 4.0;
+            const t = -time * HandAnimConfig.airSpinSpeed;
             const phaseOffset = Math.PI; // half-cycle offset between hands
             const sR = Math.sin(t);
             const cR = Math.cos(t);
             const sL = Math.sin(t + phaseOffset);
             const cL = Math.cos(t + phaseOffset);
 
-            airXr = cR * 0.05;
-            airYr = cR * 0.08;
-            airZr = -0.1 + sR * 0.12;
-            airRotXr = sR * 0.25;
-            airRotYr = cR * 0.18;
+            airXr = cR * HandAnimConfig.airX;
+            airYr = cR * HandAnimConfig.airY;
+            airZr = HandAnimConfig.airZBase + sR * HandAnimConfig.airZ;
+            airRotXr = sR * HandAnimConfig.airRotX;
+            airRotYr = cR * HandAnimConfig.airRotY;
 
-            airXl = cL * 0.05;
-            airYl = cL * 0.08;
-            airZl = -0.1 + sL * 0.12;
-            airRotXl = sL * 0.25;
-            airRotYl = cL * 0.18;
+            airXl = cL * HandAnimConfig.airX;
+            airYl = cL * HandAnimConfig.airY;
+            airZl = HandAnimConfig.airZBase + sL * HandAnimConfig.airZ;
+            airRotXl = sL * HandAnimConfig.airRotX;
+            airRotYl = cL * HandAnimConfig.airRotY;
           }
 
           // Right Hand
