@@ -83,6 +83,11 @@
     import * as THREE from 'three';
 
     import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
     // --- Configuration ---
     const Config = {
@@ -93,6 +98,12 @@
       renderDistance: 2000, // Reduced for sphere visibility
       playerHeight: 1.7,
       planetRadius: 50 // Radius of the world
+    };
+
+    const PostProcessConfig = {
+      bloomStrength: 0.55, // ブルーム強度
+      bloomRadius: 0.35, // ブルーム半径
+      bloomThreshold: 0.0 // ブルーム閾値
     };
 
     // パンチの当たり判定は見た目踏襲するが、リーチに補正や上限をかける
@@ -233,17 +244,23 @@
       alphaScatterPow: 0.5, // アルファの散乱指数
       nightFadeThreshold: 0.4, // 夜側のフェードしきい値
       nightFadeMul: 2.0, // 夜側のフェード倍率
-      sunSpeed: 0.05, // 太陽の回転速度
+      sunSpeed: 0.0, // 太陽の回転速度
       sunDistance: 10000, // 太陽の距離
-      sunLightIntensity: 1.2 // 太陽光強度
+      sunVisualDistance: 400, // 表示用太陽の距離（雲より遠く、星より近く）
+      sunLightIntensity: 1.2, // 太陽光強度
+      sunObjectRadius: 20, // 太陽オブジェクト半径
+      sunObjectColor: 0xfff2b3, // 太陽オブジェクト色
+      sunObjectEmissive: 0xffe18a, // 太陽オブジェクト発光色
+      sunObjectEmissiveIntensity: 2.2 // 太陽オブジェクト発光強度
     };
 
     const StarsConfig = {
       count: 5000, // 星の数
-      radiusMultiplier: 5.0, // 星の半径倍率
+      radiusMultiplier: 12.0, // 星の半径倍率
       color: 0xffffff, // 星の色
-      size: 2.0, // 星のサイズ
+      size: 3.2, // 星のサイズ
       opacity: 1.0, // 星の透明度
+      minOpacity: 0.12, // 昼でも完全には消さない最小透明度
       renderOrder: -300 // 描画順
     };
 
@@ -1977,7 +1994,7 @@
 
     class DebugCamera {
       constructor() {
-        this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, Config.renderDistance);
         this.camera.rotation.order = 'YXZ';
         this.isActive = false;
         this.keys = { w: false, a: false, s: false, d: false, q: false, e: false, shift: false };
@@ -2081,7 +2098,9 @@
         this.renderer.shadowMap.enabled = true;
         this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.outputColorSpace = THREE.SRGBColorSpace;
         document.body.appendChild(this.renderer.domElement);
+        this.initPostProcessing();
 
         window.game = this; // Expose for global access
 
@@ -2161,6 +2180,57 @@
         this.topCamera.layers.enable(1);
       }
 
+      initPostProcessing() {
+        this.bloomLayer = new THREE.Layers();
+        this.bloomLayer.set(1); // Only this layer gets strong bloom.
+        this.darkMaterial = new THREE.MeshBasicMaterial({ color: 'black' });
+        this.bloomMaterials = {};
+
+        this.bloomComposer = new EffectComposer(this.renderer);
+        this.bloomComposer.renderToScreen = false;
+        this.bloomRenderPass = new RenderPass(this.scene, this.camera);
+        this.bloomComposer.addPass(this.bloomRenderPass);
+        this.bloomPass = new UnrealBloomPass(
+          new THREE.Vector2(window.innerWidth, window.innerHeight),
+          PostProcessConfig.bloomStrength,
+          PostProcessConfig.bloomRadius,
+          PostProcessConfig.bloomThreshold
+        );
+        this.bloomComposer.addPass(this.bloomPass);
+
+        this.finalComposer = new EffectComposer(this.renderer);
+        this.finalRenderPass = new RenderPass(this.scene, this.camera);
+        this.finalComposer.addPass(this.finalRenderPass);
+
+        const mixPass = new ShaderPass(
+          new THREE.ShaderMaterial({
+            uniforms: {
+              baseTexture: { value: null },
+              bloomTexture: { value: this.bloomComposer.renderTarget2.texture }
+            },
+            vertexShader: `
+              varying vec2 vUv;
+              void main() {
+                vUv = uv;
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+              }
+            `,
+            fragmentShader: `
+              uniform sampler2D baseTexture;
+              uniform sampler2D bloomTexture;
+              varying vec2 vUv;
+              void main() {
+                gl_FragColor = texture2D(baseTexture, vUv) + texture2D(bloomTexture, vUv);
+              }
+            `
+          }),
+          'baseTexture'
+        );
+        mixPass.needsSwap = true;
+        this.finalComposer.addPass(mixPass);
+        this.finalComposer.addPass(new OutputPass());
+      }
+
       init() {
         // REMOVED OLD SKY AND SUN MESH
         // createSky... handled by initSky
@@ -2185,6 +2255,11 @@
         this.scene.environment = pmremGenerator.fromScene(envScene).texture;
 
         this.initSky();
+        // Atmosphere visuals disabled by request.
+        if (this.sky) {
+          this.scene.remove(this.sky);
+          this.sky = null;
+        }
         this.initClouds();
         this.initStars();
 
@@ -2446,6 +2521,15 @@
         this.scene.add(this.sky);
 
         this.sunPosition = new THREE.Vector3();
+        const sunGeo = new THREE.SphereGeometry(SkyConfig.sunObjectRadius, 24, 24);
+        const sunMat = new THREE.MeshBasicMaterial({
+          color: SkyConfig.sunObjectColor,
+          toneMapped: false
+        });
+        this.sunMesh = new THREE.Mesh(sunGeo, sunMat);
+        this.sunMesh.renderOrder = -190;
+        this.sunMesh.layers.enable(1); // Strong bloom target.
+        this.scene.add(this.sunMesh);
 
         this.refreshSun = (time) => {
           // Orbit the sun around the planet
@@ -2458,6 +2542,10 @@
 
           this.sunPosition.set(x, y, 0);
           uniforms.sunPosition.value.copy(this.sunPosition);
+          if (this.sunMesh) {
+            const sunVisualPos = this.sunPosition.clone().normalize().multiplyScalar(SkyConfig.sunVisualDistance);
+            this.sunMesh.position.copy(sunVisualPos);
+          }
 
           // Update Directional Light
           if (this.dirLight) {
@@ -2501,6 +2589,10 @@
           transparent: true,
           opacity: StarsConfig.opacity,
           fog: false,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          sizeAttenuation: false,
+          toneMapped: false,
           // Stars should be behind everything
           // But since sky is transparent, render order matters.
         });
@@ -2978,7 +3070,13 @@
       onResize() {
         this.camera.aspect = window.innerWidth / window.innerHeight;
         this.camera.updateProjectionMatrix();
+        if (this.debugCamera && this.debugCamera.camera) {
+          this.debugCamera.camera.aspect = window.innerWidth / window.innerHeight;
+          this.debugCamera.camera.updateProjectionMatrix();
+        }
         this.renderer.setSize(window.innerWidth, window.innerHeight);
+        if (this.bloomComposer) this.bloomComposer.setSize(window.innerWidth, window.innerHeight);
+        if (this.finalComposer) this.finalComposer.setSize(window.innerWidth, window.innerHeight);
       }
 
       updateFPS() {
@@ -3024,17 +3122,9 @@
           this.stars.position.set(0, 0, 0);
         }
 
-        // Update Stars Opacity
-        if (this.starMat && this.sunPosition) {
-          // Visible when sun is below horizon
-          // sunPosition.y ranges from -400000 to +400000
-          // Normalize to get a value between -1 and 1
-          const sunHeight = this.sunPosition.y / 10000;
-          let starOp = 0;
-          if (sunHeight < 0) {
-            starOp = Math.min(1, -sunHeight * 2); // Fade in as sun goes below horizon
-          }
-          this.starMat.opacity = starOp;
+        // Keep stars always visible.
+        if (this.starMat) {
+          this.starMat.opacity = StarsConfig.opacity;
         }
 
         if (this.grassMaterial && this.grassMaterial.userData.shader) {
@@ -3569,16 +3659,29 @@
           document.getElementById('ui-overlay').style.opacity = '1';
         }
 
-        // Render
-        this.renderer.setScissorTest(true);
-        this.renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
-        this.renderer.setScissor(0, 0, window.innerWidth, window.innerHeight);
-
-        if (this.debugCamera.isActive) {
-          this.debugCamera.update(delta);
-          this.renderer.render(this.scene, this.debugCamera.camera);
+        // Render with selective bloom (sun only)
+        this.renderer.setScissorTest(false);
+        const activeCamera = this.debugCamera.isActive ? this.debugCamera.camera : this.camera;
+        if (this.debugCamera.isActive) this.debugCamera.update(delta);
+        if (this.finalRenderPass) this.finalRenderPass.camera = activeCamera;
+        if (this.bloomRenderPass) this.bloomRenderPass.camera = activeCamera;
+        if (this.finalComposer && this.bloomComposer) {
+          this.scene.traverse((obj) => {
+            if (obj.isMesh && this.bloomLayer.test(obj.layers) === false) {
+              this.bloomMaterials[obj.uuid] = obj.material;
+              obj.material = this.darkMaterial;
+            }
+          });
+          this.bloomComposer.render();
+          this.scene.traverse((obj) => {
+            if (this.bloomMaterials[obj.uuid]) {
+              obj.material = this.bloomMaterials[obj.uuid];
+              delete this.bloomMaterials[obj.uuid];
+            }
+          });
+          this.finalComposer.render();
         } else {
-          this.renderer.render(this.scene, this.camera);
+          this.renderer.render(this.scene, activeCamera);
         }
 
         // Position Info Update

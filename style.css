@@ -280,6 +280,47 @@ canvas {
     overflow: hidden;
 }
 
+/* 特殊ワーニング */
+#special-warning {
+    position: absolute;
+    top: 70px;
+    left: 50%;
+    transform: translateX(-50%);
+    min-width: 420px;
+    padding: 10px 20px;
+    background: rgba(120, 0, 0, 0.85);
+    border: 2px solid #ff3b3b;
+    color: #ffe5e5;
+    text-align: center;
+    font-family: 'Courier New', monospace;
+    font-size: 24px;
+    font-weight: bold;
+    letter-spacing: 1px;
+    text-shadow: 0 0 8px rgba(255, 80, 80, 0.9);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 30;
+}
+
+#special-warning.visible {
+    opacity: 1;
+    animation: special-warning-blink 0.5s steps(2, start) infinite;
+}
+
+@keyframes special-warning-blink {
+    0% {
+        filter: brightness(1.0);
+    }
+
+    50% {
+        filter: brightness(1.6);
+    }
+
+    100% {
+        filter: brightness(1.0);
+    }
+}
+
 .message-item {
     background: rgba(20, 0, 0, 0.7);
     color: #ffcccc;
@@ -502,4 +543,12 @@ canvas {
 
 .world-hp-bar.damaged {
     opacity: 1 !important;
+}
+
+.meteor-indicator.huge {
+    border-left-width: 20px;
+    border-right-width: 20px;
+    border-bottom-width: 38px;
+    border-color: transparent transparent #ff1111 transparent;
+    filter: drop-shadow(0 0 14px #ff1111) drop-shadow(0 0 26px #ff5500);
 }
