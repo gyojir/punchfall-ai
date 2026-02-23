@@ -306,13 +306,61 @@
       coreRadius: 5.0, // 隕石コア半径
       coreSegments: 8, // 隕石コア分割
       trailRadius: 4.0, // トレイル半径
-      trailLength: 80, // トレイル長さ
+      trailLength: 130, // トレイル長さ
       trailSegments: 8, // トレイル分割
       trailOpacity: 0.8, // トレイル不透明度
       lightColor: 0xff7a2b, // 隕石ライト色
       lightIntensity: 10.5, // 隕石ライト強度
       lightDistance: 90, // 隕石ライト距離
       lightDecay: 0.10, // 隕石ライト減衰
+      maxActiveMeteorLights: 2, // 同時にライト有効化する隕石の上限
+      lightActivationDistance: 260, // プレイヤーからこの距離以内の隕石のみライト候補
+      coreBaseColor: 0x2f2a26, // 隕石コア基礎色
+      coreRoughness: 0.86, // 隕石コア粗さ
+      coreMetalness: 0.04, // 隕石コア金属感
+      emberCount: 42, // 火の粉数
+      emberSpread: 7.0, // 火の粉の広がり
+      emberSize: 1.8, // 火の粉サイズ
+      emberOpacity: 0.7, // 火の粉透明度
+      emberSpeedMin: 15, // 火の粉最小速度
+      emberSpeedMax: 42, // 火の粉最大速度
+      emberSpawnMinRatio: 0.05, // 火の粉の初期生成位置（トレイル長に対する最小比率）
+      emberSpawnRangeRatio: 0.9, // 火の粉の初期生成位置（最小比率からの追加幅）
+      emberRespawnMinRatio: -0.04, // 火の粉の再生成位置（先頭側の最小比率）
+      emberRespawnRangeRatio: 0.2, // 火の粉の再生成位置（最小比率からの追加幅）
+      emberTailLimitRatio: 0.7, // 火の粉を再生成する後方しきい値（トレイル長比）
+      emberRecycleChance: 0.008, // 火の粉の早期再生成確率（通常）
+      emberRecycleChanceHuge: 0.012, // 火の粉の早期再生成確率（巨大隕石）
+      emberJitterXY: 0.14, // 火の粉の横揺れ量
+      trailSparkCount: 220, // スパーク粒子数
+      trailSparkSpread: 8.2, // スパーク広がり
+      trailSparkSize: 1.3, // スパークサイズ
+      trailSparkOpacity: 0.56, // スパーク透明度
+      trailSparkSpeedMin: 18, // スパーク最小速度
+      trailSparkSpeedMax: 44, // スパーク最大速度
+      trailSparkSpawnMinRatio: 0.05, // スパークの初期生成位置（トレイル長に対する最小比率）
+      trailSparkSpawnRangeRatio: 0.9, // スパークの初期生成位置（最小比率からの追加幅）
+      trailSparkRespawnMinRatio: 0.02, // スパークの再生成位置（先頭側の最小比率）
+      trailSparkRespawnRangeRatio: 0.2, // スパークの再生成位置（最小比率からの追加幅）
+      trailSparkTailLimitRatio: 0.62, // スパークを再生成する後方しきい値（トレイル長比）
+      trailSparkDriftScale: 0.48, // スパークの相対後退係数（通常）
+      trailSparkDriftScaleHuge: 0.55, // スパークの相対後退係数（巨大隕石）
+      trailSparkRecycleChance: 0.012, // スパークの早期再生成確率（通常）
+      trailSparkRecycleChanceHuge: 0.018, // スパークの早期再生成確率（巨大隕石）
+      trailSparkJitterXY: 0.12, // スパークの横揺れ量
+      smokeCount: 56, // 煙粒子数
+      smokeSize: 7.0, // 煙サイズ
+      smokeOpacity: 0.22, // 煙透明度
+      smokeSpeedMin: 10.0, // 煙最小速度
+      smokeSpeedMax: 30.0, // 煙最大速度
+      smokeSpawnMinRatio: 0.08, // 煙の初期生成位置（トレイル長に対する最小比率）
+      smokeSpawnRangeRatio: 0.9, // 煙の初期生成位置（最小比率からの追加幅）
+      smokeRespawnMinRatio: -0.05, // 煙の再生成位置（先頭側の最小比率）
+      smokeRespawnRangeRatio: 0.2, // 煙の再生成位置（最小比率からの追加幅）
+      smokeTailLimitRatio: 0.76, // 煙を再生成する後方しきい値（トレイル長比）
+      smokeRecycleChance: 0.007, // 煙の早期再生成確率（通常）
+      smokeRecycleChanceHuge: 0.01, // 煙の早期再生成確率（巨大隕石）
+      smokeJitterXY: 0.2, // 煙の横揺れ量
       dirJitter: 0.3, // 進行方向の揺らぎ
       speedMin: 10, // 最小速度
       speedMax: 20, // 最大速度
@@ -327,11 +375,13 @@
       witnessRange: 30, // 目撃者の範囲
       bigSpawnInterval: 35.0, // 大型隕石のスポーン間隔
       bigCoreRadius: 25.0, // 大型隕石コア半径
+      bigCoreBaseColor: 0x6f2a26, // 大型隕石コア基礎色
       bigTrailRadius: 9.0, // 大型隕石トレイル半径
-      bigTrailLength: 140, // 大型隕石トレイル長さ
+      bigTrailLength: 220, // 大型隕石トレイル長さ
       bigTrailOpacity: 0.9, // 大型隕石トレイル不透明度
       bigLightIntensity: 3.0, // 大型隕石ライト強度
       bigLightDistance: 170, // 大型隕石ライト距離
+      bigEmberCount: 92, // 大型隕石の火の粉数
       bigDirJitter: 0.08, // 大型隕石の進行方向の揺らぎ
       bigSpeedMin: 3.5, // 大型隕石の最小速度
       bigSpeedMax: 5.5, // 大型隕石の最大速度
@@ -1828,32 +1878,236 @@
 
         // Core
         const coreRadius = options.coreRadius ?? MeteorConfig.coreRadius;
-        const coreColor = options.coreColor ?? 0xffaa00;
-        const coreGeo = new THREE.SphereGeometry(coreRadius, MeteorConfig.coreSegments, MeteorConfig.coreSegments);
-        const coreMat = new THREE.MeshBasicMaterial({ color: coreColor });
+        const coreColor = options.coreColor ?? MeteorConfig.coreBaseColor;
+        const coreSegments = this.isHuge ? 10 : 8;
+        const coreGeo = new THREE.SphereGeometry(coreRadius, coreSegments, coreSegments);
+        {
+          // Break perfect sphere silhouette with chunky ridges and dents.
+          const posAttr = coreGeo.attributes.position;
+          const p = posAttr.array;
+          const shapeScale = this.isHuge ? 1.6 : 2.2;
+          const bumpAmp = this.isHuge ? 0.3 : 0.2;
+          const phase = Math.random() * Math.PI * 2;
+          for (let i = 0; i < p.length; i += 3) {
+            const x = p[i];
+            const y = p[i + 1];
+            const z = p[i + 2];
+            const len = Math.sqrt(x * x + y * y + z * z) || 1.0;
+            const nx = x / len;
+            const ny = y / len;
+            const nz = z / len;
+            // Two low-frequency lobes -> create large rocky masses instead of smooth sphere.
+            const lobeA = Math.sin(nx * (shapeScale * 1.2) + phase) * Math.sin(ny * (shapeScale * 0.9) - phase * 0.7);
+            const lobeB = Math.sin(nz * (shapeScale * 1.35) + phase * 0.5) * Math.sin(nx * (shapeScale * 0.8) - phase * 0.3);
+            let ridge = Math.abs(lobeA * 0.7 + lobeB * 0.5);
+            ridge = Math.pow(ridge, this.isHuge ? 0.65 : 0.78); // Sharper rocky ridges.
+            const stepped = Math.floor(ridge * (this.isHuge ? 5.0 : 6.0)) / (this.isHuge ? 5.0 : 6.0); // Faceted chunk feel.
+            const dent = Math.pow(Math.max(0.0, Math.sin(nx * 3.8 - ny * 2.9 + nz * 4.3 + phase * 1.4)), 4.0);
+            // Final displacement profile: ridges + coarse facets - local dents.
+            const profile = (stepped * 1.05 - 0.45) - dent * 0.22;
+            const r = coreRadius * (1.0 + profile * bumpAmp);
+            p[i] = nx * r;
+            p[i + 1] = ny * r;
+            p[i + 2] = nz * r;
+          }
+          posAttr.needsUpdate = true;
+          coreGeo.computeVertexNormals();
+        }
+        const coreMat = new THREE.MeshStandardMaterial({
+          color: coreColor,
+          roughness: MeteorConfig.coreRoughness,
+          metalness: MeteorConfig.coreMetalness,
+          emissive: 0x1c0a02,
+          emissiveIntensity: this.isHuge ? 1.35 : 1.0
+        });
+
+        this.coreShader = null;
+        coreMat.onBeforeCompile = (shader) => {
+          shader.uniforms.meteorTime = { value: 0 };
+          shader.uniforms.heatScale = { value: this.isHuge ? 1.35 : 1.0 };
+          shader.uniforms.patternScale = { value: this.isHuge ? 0.24 : 0.72 };
+          shader.uniforms.patternSpeed = { value: this.isHuge ? 1.1 : 1.9 };
+          this.coreShader = shader;
+
+          shader.vertexShader = `
+            varying vec3 vLocalPos;
+          ` + shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            `
+            #include <begin_vertex>
+            vLocalPos = position;
+            `
+          );
+
+          shader.fragmentShader = `
+            uniform float meteorTime;
+            uniform float heatScale;
+            uniform float patternScale;
+            uniform float patternSpeed;
+            varying vec3 vLocalPos;
+          ` + shader.fragmentShader.replace(
+            '#include <emissivemap_fragment>',
+            `
+            #include <emissivemap_fragment>
+            // Scale local coordinates to control crack size (lower = coarser pattern).
+            vec3 q = vLocalPos * patternScale;
+            float n1 = sin(q.x * 3.2 + meteorTime * (1.35 * patternSpeed)) * sin(q.y * 2.8 - meteorTime * (0.95 * patternSpeed)) * sin(q.z * 3.6 + meteorTime * (1.2 * patternSpeed));
+            float n2 = sin(q.x * 6.0 - meteorTime * (2.1 * patternSpeed)) * sin(q.z * 5.4 + meteorTime * (1.7 * patternSpeed));
+            // Crack mask: brighter only on high-value ridges to mimic molten fissures.
+            float crackMask = smoothstep(0.66, 0.9, n1 * 0.6 + n2 * 0.4 + 0.5);
+            vec3 lava = vec3(1.0, 0.32, 0.06);
+            // Slightly darken base where cracks are dense and add emissive lava.
+            diffuseColor.rgb = mix(diffuseColor.rgb * 0.58, diffuseColor.rgb, 1.0 - crackMask * 0.28);
+            totalEmissiveRadiance += lava * crackMask * (1.25 * heatScale);
+            `
+          );
+        };
+
         this.core = new THREE.Mesh(coreGeo, coreMat);
         this.mesh.add(this.core);
         this.radius = coreRadius;
+        this.core.layers.enable(1);
+        this.fxScale = this.isHuge ? THREE.MathUtils.clamp(Math.pow(coreRadius / MeteorConfig.coreRadius, 0.85), 1.0, 4.8) : 1.0;
+        this.fxSpreadScale = this.isHuge ? THREE.MathUtils.clamp(Math.pow(coreRadius / MeteorConfig.coreRadius, 0.95), 1.0, 5.2) : 1.0;
+        this.fxCountScale = this.isHuge ? THREE.MathUtils.clamp(Math.pow(coreRadius / MeteorConfig.coreRadius, 0.75), 1.0, 3.6) : 1.0;
 
-        // Adjust orientation: Rotate X -PI/2 points Tip to -Z (Backwards)
+        // Trail
         const trailH = options.trailLength ?? MeteorConfig.trailLength;
-        const trailRadius = options.trailRadius ?? MeteorConfig.trailRadius;
-        const trailOpacity = options.trailOpacity ?? MeteorConfig.trailOpacity;
-        const trailColor = options.trailColor ?? 0xff4400;
-        const trailGeo = new THREE.ConeGeometry(trailRadius, trailH, MeteorConfig.trailSegments);
-        trailGeo.rotateX(-Math.PI / 2);
-        trailGeo.translate(0, 0, -trailH / 2);
-        const trailMat = new THREE.MeshBasicMaterial({ color: trailColor, transparent: true, opacity: trailOpacity });
-        this.trail = new THREE.Mesh(trailGeo, trailMat);
-        this.mesh.add(this.trail);
+        // const trailRadius = options.trailRadius ?? MeteorConfig.trailRadius;
+        // const trailOpacity = options.trailOpacity ?? MeteorConfig.trailOpacity;
+        // const trailColor = options.trailColor ?? 0xff4400;
+        // const trailGeo = new THREE.ConeGeometry(trailRadius, trailH, MeteorConfig.trailSegments);
+        // trailGeo.rotateX(-Math.PI / 2);
+        // trailGeo.translate(0, 0, -trailH / 2);
+        // const trailMat = new THREE.MeshBasicMaterial({ color: trailColor, transparent: true, opacity: trailOpacity });
+        // this.trail = new THREE.Mesh(trailGeo, trailMat);
+        // this.mesh.add(this.trail);
+        // this.baseTrailOpacity = trailOpacity;
 
-        const lightColor = options.lightColor ?? MeteorConfig.lightColor;
-        const lightIntensity = options.lightIntensity ?? (this.isHuge ? MeteorConfig.bigLightIntensity : MeteorConfig.lightIntensity);
-        const lightDistance = options.lightDistance ?? (this.isHuge ? MeteorConfig.bigLightDistance : MeteorConfig.lightDistance);
-        const lightDecay = options.lightDecay ?? MeteorConfig.lightDecay;
-        this.light = new THREE.PointLight(lightColor, lightIntensity, lightDistance, lightDecay);
-        this.light.castShadow = false;
-        this.mesh.add(this.light);
+        // Embers
+        const emberCountBase = options.emberCount ?? (this.isHuge ? MeteorConfig.bigEmberCount : MeteorConfig.emberCount);
+        const emberCount = this.isHuge
+          ? Math.min(380, Math.floor(emberCountBase * (0.9 + this.fxCountScale * 0.55)))
+          : emberCountBase;
+        const emberSpread = this.isHuge
+          ? (options.emberSpread ?? MeteorConfig.emberSpread) * this.fxSpreadScale * 0.9
+          : (options.emberSpread ?? MeteorConfig.emberSpread);
+        const emberSize = this.isHuge
+          ? (options.emberSize ?? MeteorConfig.emberSize) * (0.85 + Math.sqrt(this.fxScale) * 0.35)
+          : (options.emberSize ?? MeteorConfig.emberSize);
+        const emberOpacity = options.emberOpacity ?? MeteorConfig.emberOpacity;
+        const emberGeo = new THREE.BufferGeometry();
+        const emberPos = new Float32Array(emberCount * 3);
+        const emberVel = new Float32Array(emberCount);
+        const emberSpeedMin = options.emberSpeedMin ?? MeteorConfig.emberSpeedMin;
+        const emberSpeedMax = options.emberSpeedMax ?? MeteorConfig.emberSpeedMax;
+        for (let i = 0; i < emberCount; i++) {
+          const i3 = i * 3;
+          const ang = Math.random() * Math.PI * 2;
+          const r = Math.sqrt(Math.random()) * emberSpread;
+          emberPos[i3] = Math.cos(ang) * r;
+          emberPos[i3 + 1] = Math.sin(ang) * r;
+          emberPos[i3 + 2] = -trailH * (MeteorConfig.emberSpawnMinRatio + Math.random() * MeteorConfig.emberSpawnRangeRatio);
+          emberVel[i] = emberSpeedMin + Math.random() * (emberSpeedMax - emberSpeedMin);
+        }
+        emberGeo.setAttribute('position', new THREE.BufferAttribute(emberPos, 3));
+        const emberMat = new THREE.PointsMaterial({
+          color: 0xffa04f,
+          size: this.isHuge ? emberSize * 1.45 : emberSize,
+          transparent: true,
+          opacity: emberOpacity,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+          sizeAttenuation: true
+        });
+        this.embers = new THREE.Points(emberGeo, emberMat);
+        this.embers.layers.enable(1);
+        this.mesh.add(this.embers);
+        this.emberData = { pos: emberPos, vel: emberVel, count: emberCount, trailH, spread: emberSpread };
+
+        // Fast spark streaks for richer trail.
+        const sparkCountBase = this.isHuge ? Math.floor(MeteorConfig.trailSparkCount * 2.2) : MeteorConfig.trailSparkCount;
+        const sparkCount = this.isHuge
+          ? Math.min(1200, Math.floor(sparkCountBase * (0.8 + this.fxCountScale * 0.45)))
+          : sparkCountBase;
+        const sparkSpread = this.isHuge
+          ? (MeteorConfig.trailSparkSpread * 1.45) * this.fxSpreadScale * 0.7
+          : MeteorConfig.trailSparkSpread;
+        const sparkGeo = new THREE.BufferGeometry();
+        const sparkPos = new Float32Array(sparkCount * 3);
+        const sparkVel = new Float32Array(sparkCount);
+        for (let i = 0; i < sparkCount; i++) {
+          const i3 = i * 3;
+          const ang = Math.random() * Math.PI * 2;
+          const r = Math.sqrt(Math.random()) * sparkSpread;
+          sparkPos[i3] = Math.cos(ang) * r;
+          sparkPos[i3 + 1] = Math.sin(ang) * r;
+          sparkPos[i3 + 2] = -trailH * (MeteorConfig.trailSparkSpawnMinRatio + Math.random() * MeteorConfig.trailSparkSpawnRangeRatio);
+          sparkVel[i] = MeteorConfig.trailSparkSpeedMin + Math.random() * (MeteorConfig.trailSparkSpeedMax - MeteorConfig.trailSparkSpeedMin);
+        }
+        sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+        const sparkMat = new THREE.PointsMaterial({
+          color: 0xffb35c,
+          size: this.isHuge
+            ? (MeteorConfig.trailSparkSize * 1.4) * (0.9 + Math.sqrt(this.fxScale) * 0.3)
+            : MeteorConfig.trailSparkSize,
+          transparent: true,
+          opacity: MeteorConfig.trailSparkOpacity,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+          sizeAttenuation: true
+        });
+        this.trailSparks = new THREE.Points(sparkGeo, sparkMat);
+        this.trailSparks.layers.enable(1);
+        this.mesh.add(this.trailSparks);
+        this.sparkData = { pos: sparkPos, vel: sparkVel, count: sparkCount, trailH, spread: sparkSpread };
+
+        // Smoke-ish particles to mimic atmospheric streak volume.
+        const smokeCountBase = this.isHuge ? Math.floor(MeteorConfig.smokeCount * 1.8) : MeteorConfig.smokeCount;
+        const smokeCount = this.isHuge
+          ? Math.min(520, Math.floor(smokeCountBase * (0.9 + this.fxCountScale * 0.5)))
+          : smokeCountBase;
+        const smokeGeo = new THREE.BufferGeometry();
+        const smokePos = new Float32Array(smokeCount * 3);
+        const smokeVel = new Float32Array(smokeCount);
+        for (let i = 0; i < smokeCount; i++) {
+          const i3 = i * 3;
+          const ang = Math.random() * Math.PI * 2;
+          const r = Math.sqrt(Math.random()) * (sparkSpread * 0.8);
+          smokePos[i3] = Math.cos(ang) * r;
+          smokePos[i3 + 1] = Math.sin(ang) * r;
+          smokePos[i3 + 2] = -trailH * (MeteorConfig.smokeSpawnMinRatio + Math.random() * MeteorConfig.smokeSpawnRangeRatio);
+          smokeVel[i] = MeteorConfig.smokeSpeedMin + Math.random() * (MeteorConfig.smokeSpeedMax - MeteorConfig.smokeSpeedMin);
+        }
+        smokeGeo.setAttribute('position', new THREE.BufferAttribute(smokePos, 3));
+        const smokeMat = new THREE.PointsMaterial({
+          color: 0xff9a54,
+          size: this.isHuge
+            ? (MeteorConfig.smokeSize * 1.35) * (0.95 + Math.sqrt(this.fxScale) * 0.35)
+            : MeteorConfig.smokeSize,
+          transparent: true,
+          opacity: MeteorConfig.smokeOpacity,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+          sizeAttenuation: true
+        });
+        this.trailSmoke = new THREE.Points(smokeGeo, smokeMat);
+        this.trailSmoke.layers.enable(1);
+        this.mesh.add(this.trailSmoke);
+        this.smokeData = { pos: smokePos, vel: smokeVel, count: smokeCount, trailH, spread: sparkSpread };
+
+        this.light = null;
+        this.lightEnabled = false;
+        this.lightParams = {
+          color: options.lightColor ?? MeteorConfig.lightColor,
+          intensity: options.lightIntensity ?? (this.isHuge ? MeteorConfig.bigLightIntensity : MeteorConfig.lightIntensity),
+          distance: options.lightDistance ?? (this.isHuge ? MeteorConfig.bigLightDistance : MeteorConfig.lightDistance),
+          decay: options.lightDecay ?? MeteorConfig.lightDecay
+        };
+        this.setLightEnabled(!!options.enableLight);
 
         this.scene.add(this.mesh);
 
@@ -1874,35 +2128,141 @@
         const target = new THREE.Vector3().addVectors(this.mesh.position, this.velocity);
         this.mesh.lookAt(target);
 
+        this.visualTime = Math.random() * 100.0;
         this.isDead = false;
         this.isDeflected = false;
         this.deathReason = null;
       }
 
       takeHit(dir, force) {
-        // Deflect!
         const v = dir.clone().normalize().multiplyScalar(force);
         this.velocity.copy(v);
-        // Spin randomly
-        // this.mesh.rotation.x = Math.random() * Math.PI;
-        // this.mesh.rotation.y = Math.random() * Math.PI;
-        // Mark as deflected (won't show on radar)
         this.isDeflected = true;
       }
 
+      setLightEnabled(enabled) {
+        if (enabled === this.lightEnabled) return;
+        this.lightEnabled = enabled;
+        if (enabled) {
+          if (!this.light) {
+            this.light = new THREE.PointLight(
+              this.lightParams.color,
+              this.lightParams.intensity,
+              this.lightParams.distance,
+              this.lightParams.decay
+            );
+            this.light.castShadow = false;
+            this.mesh.add(this.light);
+          }
+        } else if (this.light) {
+          this.mesh.remove(this.light);
+          this.light = null;
+        }
+      }
+
       update(delta, groundHeightFunc) {
+        this.visualTime += delta;
         this.mesh.position.addScaledVector(this.velocity, delta);
-        // Keep trail aligned to current velocity
         if (this.velocity.lengthSq() > 1e-6) {
           const target = new THREE.Vector3().addVectors(this.mesh.position, this.velocity);
           this.mesh.lookAt(target);
         }
 
-        // Rotate core for effect
-        this.core.rotation.z += delta * MeteorConfig.coreSpinZ;
-        this.core.rotation.y += delta * MeteorConfig.coreSpinY;
+        if (this.coreShader) {
+          this.coreShader.uniforms.meteorTime.value = this.visualTime;
+        }
 
-        // Ground check (Spherical)
+        // Normalize current speed: used as a shared driver for effect intensity.
+        const speedRatio = THREE.MathUtils.clamp(this.velocity.length() / (this.isHuge ? MeteorConfig.bigSpeedMax : MeteorConfig.speedMax), 0.4, 2.0);
+        // Core cone trail: base opacity + speed boost + subtle flicker.
+        // this.trail.material.opacity = THREE.MathUtils.clamp(this.baseTrailOpacity * (0.48 + 0.15 * speedRatio + 0.08 * Math.sin(this.visualTime * 18.0)), 0.12, 0.7);
+        if (this.frontGlow) {
+          // Front glow pulses slightly to avoid flat constant brightness.
+          this.frontGlow.material.opacity = (this.isHuge ? 0.55 : 0.45) * (0.85 + 0.15 * Math.sin(this.visualTime * 12.0));
+        }
+
+        if (this.embers && this.emberData) {
+          const pos = this.emberData.pos;
+          const vel = this.emberData.vel;
+          const trailH = this.emberData.trailH;
+          const spread = this.emberData.spread;
+          const emberTailLimit = trailH * MeteorConfig.emberTailLimitRatio;
+          const emberRecycleChance = this.isHuge ? MeteorConfig.emberRecycleChanceHuge : MeteorConfig.emberRecycleChance;
+          for (let i = 0; i < this.emberData.count; i++) {
+            const i3 = i * 3;
+            // Move backward in local Z to form trailing embers.
+            pos[i3 + 2] -= vel[i] * delta;
+            pos[i3] += Math.sin(this.visualTime * 4.0 + i * 0.33) * delta * MeteorConfig.emberJitterXY;
+            pos[i3 + 1] += Math.cos(this.visualTime * 4.5 + i * 0.27) * delta * MeteorConfig.emberJitterXY;
+            // Recycle when too far behind (or randomly) to keep near-head density.
+            if (pos[i3 + 2] < -emberTailLimit || Math.random() < emberRecycleChance) {
+              const ang = Math.random() * Math.PI * 2;
+              const r = Math.sqrt(Math.random()) * spread;
+              pos[i3] = Math.cos(ang) * r;
+              pos[i3 + 1] = Math.sin(ang) * r;
+              pos[i3 + 2] = -trailH * (MeteorConfig.emberRespawnMinRatio + Math.random() * MeteorConfig.emberRespawnRangeRatio);
+              vel[i] = MeteorConfig.emberSpeedMin + Math.random() * (MeteorConfig.emberSpeedMax - MeteorConfig.emberSpeedMin);
+            }
+          }
+          this.embers.geometry.attributes.position.needsUpdate = true;
+          this.embers.material.opacity = THREE.MathUtils.clamp(MeteorConfig.emberOpacity * (0.8 + 0.2 * Math.sin(this.visualTime * 10.0)), 0.15, 1.0);
+        }
+
+        if (this.trailSparks && this.sparkData) {
+          const pos = this.sparkData.pos;
+          const vel = this.sparkData.vel;
+          const trailH = this.sparkData.trailH;
+          const spread = this.sparkData.spread;
+          const sparkDriftScale = this.isHuge ? MeteorConfig.trailSparkDriftScaleHuge : MeteorConfig.trailSparkDriftScale;
+          const sparkTailLimit = trailH * MeteorConfig.trailSparkTailLimitRatio;
+          const sparkRecycleChance = this.isHuge ? MeteorConfig.trailSparkRecycleChanceHuge : MeteorConfig.trailSparkRecycleChance;
+          for (let i = 0; i < this.sparkData.count; i++) {
+            const i3 = i * 3;
+            // Spark drift is slower than absolute meteor speed for a streaking look.
+            pos[i3 + 2] -= vel[i] * delta * sparkDriftScale;
+            pos[i3] += Math.sin(this.visualTime * 6.0 + i * 0.19) * delta * MeteorConfig.trailSparkJitterXY;
+            pos[i3 + 1] += Math.cos(this.visualTime * 5.2 + i * 0.23) * delta * MeteorConfig.trailSparkJitterXY;
+            // Aggressive recycle keeps sparks concentrated near the core and mid tail.
+            if (pos[i3 + 2] < -sparkTailLimit || Math.random() < sparkRecycleChance) {
+              const ang = Math.random() * Math.PI * 2;
+              const r = Math.sqrt(Math.random()) * spread;
+              pos[i3] = Math.cos(ang) * r;
+              pos[i3 + 1] = Math.sin(ang) * r;
+              pos[i3 + 2] = -trailH * (MeteorConfig.trailSparkRespawnMinRatio + Math.random() * MeteorConfig.trailSparkRespawnRangeRatio);
+              vel[i] = MeteorConfig.trailSparkSpeedMin + Math.random() * (MeteorConfig.trailSparkSpeedMax - MeteorConfig.trailSparkSpeedMin);
+            }
+          }
+          this.trailSparks.geometry.attributes.position.needsUpdate = true;
+          this.trailSparks.material.opacity = THREE.MathUtils.clamp(MeteorConfig.trailSparkOpacity * (0.85 + 0.15 * speedRatio), 0.25, 1.0);
+        }
+
+        if (this.trailSmoke && this.smokeData) {
+          const pos = this.smokeData.pos;
+          const vel = this.smokeData.vel;
+          const trailH = this.smokeData.trailH;
+          const spread = this.smokeData.spread;
+          const smokeTailLimit = trailH * MeteorConfig.smokeTailLimitRatio;
+          const smokeRecycleChance = this.isHuge ? MeteorConfig.smokeRecycleChanceHuge : MeteorConfig.smokeRecycleChance;
+          for (let i = 0; i < this.smokeData.count; i++) {
+            const i3 = i * 3;
+            // Smoke trails farther and slower than sparks for volume feel.
+            pos[i3 + 2] -= vel[i] * delta;
+            pos[i3] += Math.sin(this.visualTime * 1.5 + i * 0.11) * delta * MeteorConfig.smokeJitterXY;
+            pos[i3 + 1] += Math.cos(this.visualTime * 1.2 + i * 0.13) * delta * MeteorConfig.smokeJitterXY;
+            // Recycle before deep tail accumulation to avoid dense clumps at the back.
+            if (pos[i3 + 2] < -smokeTailLimit || Math.random() < smokeRecycleChance) {
+              const ang = Math.random() * Math.PI * 2;
+              const r = Math.sqrt(Math.random()) * spread * 0.8;
+              pos[i3] = Math.cos(ang) * r;
+              pos[i3 + 1] = Math.sin(ang) * r;
+              pos[i3 + 2] = -trailH * (MeteorConfig.smokeRespawnMinRatio + Math.random() * MeteorConfig.smokeRespawnRangeRatio);
+              vel[i] = MeteorConfig.smokeSpeedMin + Math.random() * (MeteorConfig.smokeSpeedMax - MeteorConfig.smokeSpeedMin);
+            }
+          }
+          this.trailSmoke.geometry.attributes.position.needsUpdate = true;
+          this.trailSmoke.material.opacity = THREE.MathUtils.clamp(MeteorConfig.smokeOpacity * (0.85 + 0.25 * speedRatio), 0.08, 0.38);
+        }
+
         if (this.mesh.position.length() < Config.planetRadius) {
           this.isDead = true;
           this.deathReason = 'ground';
@@ -1915,10 +2275,37 @@
           this.mesh.remove(this.light);
           this.light = null;
         }
+        if (this.embers) {
+          this.mesh.remove(this.embers);
+          this.embers.geometry.dispose();
+          this.embers.material.dispose();
+          this.embers = null;
+          this.emberData = null;
+        }
+        if (this.trailSparks) {
+          this.mesh.remove(this.trailSparks);
+          this.trailSparks.geometry.dispose();
+          this.trailSparks.material.dispose();
+          this.trailSparks = null;
+          this.sparkData = null;
+        }
+        if (this.trailSmoke) {
+          this.mesh.remove(this.trailSmoke);
+          this.trailSmoke.geometry.dispose();
+          this.trailSmoke.material.dispose();
+          this.trailSmoke = null;
+          this.smokeData = null;
+        }
+        if (this.frontGlow) {
+          this.mesh.remove(this.frontGlow);
+          this.frontGlow.geometry.dispose();
+          this.frontGlow.material.dispose();
+          this.frontGlow = null;
+        }
         this.core.geometry.dispose();
         this.core.material.dispose();
-        this.trail.geometry.dispose();
-        this.trail.material.dispose();
+        // this.trail.geometry.dispose();
+        // this.trail.material.dispose();
       }
     }
 
@@ -2302,6 +2689,10 @@
         this.dirLight.shadow.camera.top = LightingConfig.shadowTop; this.dirLight.shadow.camera.bottom = LightingConfig.shadowBottom;
         this.dirLight.shadow.mapSize.width = LightingConfig.shadowMapSize; this.dirLight.shadow.mapSize.height = LightingConfig.shadowMapSize;
         this.scene.add(this.dirLight);
+        // Prewarm point-light shader path to reduce first meteor-light hitch.
+        this.meteorLightWarmup = new THREE.PointLight(MeteorConfig.lightColor, 0.0, MeteorConfig.lightDistance, MeteorConfig.lightDecay);
+        this.meteorLightWarmup.position.set(0, 0, 0);
+        this.scene.add(this.meteorLightWarmup);
 
         // const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
         // pmremGenerator.compileEquirectangularShader();
@@ -2318,7 +2709,7 @@
         this.initClouds();
         this.initStars();
 
-        // this.initWorldObjects();
+        this.initWorldObjects();
         this.initNPCs();
         this.initGrass();
 
@@ -3163,6 +3554,29 @@
         }
       }
 
+      updateMeteorLightsByDistance() {
+        if (!this.meteors || this.meteors.length === 0 || !this.player || !this.player.wrapper) return;
+        const playerPos = this.player.wrapper.position;
+        const activationDistance = MeteorConfig.lightActivationDistance;
+        const maxLights = MeteorConfig.maxActiveMeteorLights;
+        const candidates = [];
+
+        for (const meteor of this.meteors) {
+          if (meteor.isDead) {
+            meteor.setLightEnabled(false);
+            continue;
+          }
+          const dist = meteor.mesh.position.distanceTo(playerPos);
+          if (dist <= activationDistance) candidates.push({ meteor, dist });
+          else meteor.setLightEnabled(false);
+        }
+
+        candidates.sort((a, b) => a.dist - b.dist);
+        for (let i = 0; i < candidates.length; i++) {
+          candidates[i].meteor.setLightEnabled(i < maxLights);
+        }
+      }
+
       animate() {
         requestAnimationFrame(() => this.animate());
         const delta = this.clock.getDelta();
@@ -3254,7 +3668,9 @@
             spawnRadius * Math.cos(phi)
           );
 
-          this.meteors.push(new Meteor(this.scene, spawnPos));
+          this.meteors.push(new Meteor(this.scene, spawnPos, {
+            enableLight: false
+          }));
         }
 
         if (this.bigMeteorTimer > MeteorConfig.bigSpawnInterval) {
@@ -3276,12 +3692,14 @@
             dirJitter: MeteorConfig.bigDirJitter,
             speedMin: MeteorConfig.bigSpeedMin,
             speedMax: MeteorConfig.bigSpeedMax,
-            coreColor: 0xff3300,
-            trailColor: 0xff1100
+            coreColor: MeteorConfig.bigCoreBaseColor,
+            enableLight: false
           }));
           this.showSpecialWarning(MeteorConfig.bigWarningText, MeteorConfig.bigWarningDuration);
           this.addMessage("巨大隕石を検知！");
         }
+
+        this.updateMeteorLightsByDistance();
 
         // Update meteors
         for (let i = this.meteors.length - 1; i >= 0; i--) {
