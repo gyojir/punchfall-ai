@@ -2576,6 +2576,7 @@
         this.bigMeteorTimer = 0;
         this.specialWarningTimer = 0;
         this.explosions = []; // Store active explosions
+        this.alienAttackPings = []; // Radar pings for alien attacks
 
         this.debugCamera = new DebugCamera();
 
@@ -3830,6 +3831,12 @@
         }
 
         // Update meteor radar HUD
+        if (this.alienAttackPings.length > 0) {
+          for (let i = this.alienAttackPings.length - 1; i >= 0; i--) {
+            this.alienAttackPings[i].ttl -= delta;
+            if (this.alienAttackPings[i].ttl <= 0) this.alienAttackPings.splice(i, 1);
+          }
+        }
         this.updateMeteorRadar();
         this.specialWarningTimer = Math.max(0, this.specialWarningTimer - delta);
         const warningEl = document.getElementById('special-warning');
@@ -4212,6 +4219,45 @@
         const screenWidth = window.innerWidth;
         const screenHeight = window.innerHeight;
         const margin = 50; // Distance from screen edge
+        const centerX = screenWidth / 2;
+        const centerY = screenHeight / 2;
+        const camPos = new THREE.Vector3();
+        this.camera.getWorldPosition(camPos);
+        const planetRadiusForOcclusion = Config.planetRadius + 0.5;
+
+        // Build local tangent basis on the spherical world at player's current position.
+        const playerPos = this.player.wrapper.position.clone();
+        const up = playerPos.clone().normalize(); // Surface normal
+        const camForward = new THREE.Vector3();
+        this.camera.getWorldDirection(camForward);
+        let tangentForward = camForward.clone().sub(up.clone().multiplyScalar(camForward.dot(up)));
+        if (tangentForward.lengthSq() < 1e-6) {
+          const arbitrary = Math.abs(up.y) < 0.95 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+          tangentForward = new THREE.Vector3().crossVectors(arbitrary, up);
+        }
+        tangentForward.normalize();
+        const tangentRight = new THREE.Vector3().crossVectors(tangentForward, up).normalize();
+
+        // Return true if the segment camera->target intersects the planet sphere first.
+        const isOccludedByPlanet = (cameraPos, targetPos, radius) => {
+          const d = new THREE.Vector3().subVectors(targetPos, cameraPos);
+          const maxT = d.length();
+          if (maxT < 1e-6) return false;
+          d.divideScalar(maxT); // Normalize
+
+          // Ray-sphere intersection (sphere centered at world origin).
+          const b = cameraPos.dot(d);
+          const c = cameraPos.lengthSq() - radius * radius;
+          const disc = b * b - c;
+          if (disc < 0) return false;
+          const s = Math.sqrt(disc);
+          const t1 = -b - s;
+          const t2 = -b + s;
+
+          // If any hit lies between camera and target, line of sight is blocked by planet.
+          const eps = 1e-3;
+          return (t1 > eps && t1 < maxT - eps) || (t2 > eps && t2 < maxT - eps);
+        };
 
         this.meteors.forEach((meteor, index) => {
           // Skip deflected meteors
@@ -4219,34 +4265,22 @@
 
           const meteorPos = meteor.mesh.position.clone();
 
-          // Project meteor position to screen space
+          // Keep current behavior: do not show indicator for meteors already visible on screen.
           const screenPos = meteorPos.clone().project(this.camera);
-
-          // Convert from NDC (-1 to 1) to screen coordinates
           const screenX = (screenPos.x + 1) / 2 * screenWidth;
           const screenY = (-screenPos.y + 1) / 2 * screenHeight;
+          const isOffScreen = screenX < 0 || screenX > screenWidth || screenY < 0 || screenY > screenHeight || screenPos.z > 1;
+          const occludedByPlanet = isOccludedByPlanet(camPos, meteorPos, planetRadiusForOcclusion);
+          if (!isOffScreen && !occludedByPlanet) return; // Screen内かつ見えているときだけ非表示
 
-          // Check if meteor is behind camera
-          const isBehind = screenPos.z > 1;
+          // Spherical heading: initial great-circle tangent from player to meteor.
+          const tangentToMeteor = meteorPos.clone().sub(up.clone().multiplyScalar(meteorPos.dot(up)));
+          if (tangentToMeteor.lengthSq() < 1e-8) return;
+          tangentToMeteor.normalize();
 
-          // Check if meteor is off-screen
-          const isOffScreen = screenX < 0 || screenX > screenWidth ||
-            screenY < 0 || screenY > screenHeight || isBehind;
-
-          if (!isOffScreen) return; // Don't show indicator for visible meteors
-
-          // Calculate direction from screen center to meteor
-          const centerX = screenWidth / 2;
-          const centerY = screenHeight / 2;
-
-          let dirX = screenX - centerX;
-          let dirY = screenY - centerY;
-
-          // If behind camera, flip direction
-          if (isBehind) {
-            dirX = -dirX;
-            dirY = -dirY;
-          }
+          // Map tangent direction into player's local tangent basis.
+          let dirX = tangentToMeteor.dot(tangentRight); // Right +
+          let dirY = -tangentToMeteor.dot(tangentForward); // Screen up is negative Y
 
           // Normalize direction
           const len = Math.sqrt(dirX * dirX + dirY * dirY);
@@ -4258,7 +4292,6 @@
           let edgeX, edgeY;
 
           // Find intersection with screen edge
-          const aspectRatio = screenWidth / screenHeight;
           const absX = Math.abs(dirX);
           const absY = Math.abs(dirY);
 
@@ -4281,9 +4314,11 @@
 
           // Calculate distance for size class
           const distance = this.player.wrapper.position.distanceTo(meteorPos);
-          let sizeClass = '';
+          let sizeClass = 'far'; // Always provide a fallback triangle style.
           if (distance < 100) {
             sizeClass = 'close';
+          } else if (distance > 380) {
+            sizeClass = 'very-far';
           } else if (distance > 200) {
             sizeClass = 'far';
           }
@@ -4294,10 +4329,58 @@
           indicator.className = `meteor-indicator ${sizeClass} ${hugeClass}`;
           indicator.style.left = `${edgeX - 12}px`;
           indicator.style.top = `${edgeY - 12}px`;
-          indicator.style.transform = `rotate(${angle}deg)`;
+          indicator.style.setProperty('--angle', `${angle}deg`);
 
           radarContainer.appendChild(indicator);
         });
+
+        // Alien attack radar pings (short-lived alerts)
+        this.alienAttackPings.forEach((ping) => {
+          const pingPos = ping.position;
+          const tangentToPing = pingPos.clone().sub(up.clone().multiplyScalar(pingPos.dot(up)));
+          if (tangentToPing.lengthSq() < 1e-8) return;
+          tangentToPing.normalize();
+
+          let dirX = tangentToPing.dot(tangentRight);
+          let dirY = -tangentToPing.dot(tangentForward);
+          const len = Math.sqrt(dirX * dirX + dirY * dirY);
+          if (len < 1e-6) return;
+          dirX /= len;
+          dirY /= len;
+
+          let edgeX, edgeY;
+          const absX = Math.abs(dirX);
+          const absY = Math.abs(dirY);
+          if (absX * screenHeight > absY * screenWidth) {
+            edgeX = dirX > 0 ? screenWidth - margin : margin;
+            edgeY = centerY + dirY * (Math.abs(edgeX - centerX) / absX);
+          } else {
+            edgeY = dirY > 0 ? screenHeight - margin : margin;
+            edgeX = centerX + dirX * (Math.abs(edgeY - centerY) / absY);
+          }
+          edgeX = Math.max(margin, Math.min(screenWidth - margin, edgeX));
+          edgeY = Math.max(margin, Math.min(screenHeight - margin, edgeY));
+
+          const angle = Math.atan2(dirY, dirX) * 180 / Math.PI + 90;
+          const distance = this.player.wrapper.position.distanceTo(pingPos);
+          let sizeClass = 'far';
+          if (distance < 100) sizeClass = 'close';
+          else if (distance > 380) sizeClass = 'very-far';
+
+          const indicator = document.createElement('div');
+          indicator.className = `meteor-indicator ${sizeClass} alien-attack`;
+          indicator.style.left = `${edgeX - 12}px`;
+          indicator.style.top = `${edgeY - 12}px`;
+          indicator.style.setProperty('--angle', `${angle}deg`);
+          radarContainer.appendChild(indicator);
+        });
+      }
+
+      addAlienAttackPing(position, duration = 2.6) {
+        if (!position) return;
+        const nowPos = position.clone();
+        this.alienAttackPings.push({ position: nowPos, ttl: duration });
+        if (this.alienAttackPings.length > 12) this.alienAttackPings.shift();
       }
 
       emitNearbyCivilianMessage(origin, lines, radius = 40) {
@@ -4316,11 +4399,15 @@
         if (!nearest) return;
 
         const line = lines[Math.floor(Math.random() * lines.length)];
+        if (nearest.say) nearest.say(line);
         this.addMessage(`${nearest.name}: ${line}`);
       }
 
       emitCivilianHelpMessage(victim, attacker) {
         const origin = victim.wrapper ? victim.wrapper.position : victim.mesh.position;
+        if (attacker && attacker.role === 'enemy') {
+          this.addAlienAttackPing(origin, 3.0);
+        }
         this.emitNearbyCivilianMessage(
           origin,
           ["助けて！", "敵に襲われてる！", "誰か来て！", "危ない！"],
