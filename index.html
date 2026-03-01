@@ -44,6 +44,28 @@
         <div id="player-hp-fill" class="hp-fill" style="width: 100%;"></div>
       </div>
     </div>
+    <div id="powerup-strip" aria-label="Active powerups">
+      <div id="buff-power-icon" class="powerup-chip icon-power" title="Power">
+        <span class="chip-glyph">✦</span>
+        <span id="buff-power-rise" class="chip-rise"></span>
+      </div>
+      <div id="buff-reach-icon" class="powerup-chip icon-reach" title="Range">
+        <span class="chip-glyph">➤</span>
+        <span id="buff-reach-rise" class="chip-rise"></span>
+      </div>
+      <div id="buff-charge-icon" class="powerup-chip icon-charge" title="Charge">
+        <span class="chip-glyph">⚡</span>
+        <span id="buff-charge-rise" class="chip-rise"></span>
+      </div>
+      <div id="buff-speed-icon" class="powerup-chip icon-speed" title="Speed">
+        <span class="chip-glyph">➠</span>
+        <span id="buff-speed-rise" class="chip-rise"></span>
+      </div>
+      <div id="buff-jump-icon" class="powerup-chip icon-jump" title="Jump">
+        <span class="chip-glyph">⤴</span>
+        <span id="buff-jump-rise" class="chip-rise"></span>
+      </div>
+    </div>
     <div id="debug-indicator"
       style="display: none; position: absolute; top: 10px; right: 10px; color: red; font-weight: bold; font-family: monospace; font-size: 20px;">
       DEBUG CAMERA</div>
@@ -95,9 +117,11 @@
       sprintMultiplier: 5.5,
       jumpForce: 20,
       gravity: 20,
+      groundSnapDistance: 0.35, // 地表からこの距離以内なら接地として吸着
+      groundSnapMaxUpSpeed: 2.0, // 上向き速度が小さい場合のみ地表吸着を許可
       renderDistance: 2000, // Reduced for sphere visibility
       playerHeight: 1.7,
-      planetRadius: 50 // Radius of the world
+      planetRadius: 30 // Radius of the world
     };
 
     const PostProcessConfig = {
@@ -205,7 +229,9 @@
       doorWidth: 1, // ドア幅
       doorHeight: 2, // ドア高さ
       doorColor: 0x442200, // ドア色
-      doorZOffset: 0.01 // ドアのZオフセット
+      doorZOffset: 0.01, // ドアのZオフセット
+      groundEmbed: 0.25, // 見た目メッシュを地面へ沈める量
+      colliderDownPad: 0.9 // コライダーを地面側へ拡張する量（潜り込み防止）
     };
 
     const NPCConfig = {
@@ -405,6 +431,75 @@
       particleUpRange: 0.5, // 上方向のばらつき
       gravity: new THREE.Vector3(0, -60, 0) // 爆発の重力
     };
+
+    const ItemConfig = {
+      // 隕石をパンチした際のドロップ率
+      dropChanceNormal: 1.0,
+      dropChanceHuge: 1.0,
+      // 地面上での当たり判定と見た目
+      cardSize: 1.25,
+      cardThickness: 0.22,
+      groundOffset: 0.72,
+      pickupRadius: 2.3,
+      // 物理
+      fallGravity: 46.0,
+      airDrag: 0.985,
+      spinYSpeedMin: 1.6,
+      spinYSpeedMax: 3.2
+    };
+
+    const ItemTypeConfig = [
+      {
+        id: 'power',
+        name: 'パワーアップ',
+        iconLabel: 'POWER',
+        icon: 'POW',
+        color: '#ff7a4f',
+        message: 'パンチ威力アップ！',
+        stackStep: 0.5,
+        maxMultiplier: 3.5
+      },
+      // {
+      //   id: 'reach',
+      //   name: 'パンチ距離延長',
+      //   iconLabel: 'REACH',
+      //   icon: 'RNG',
+      //   color: '#62b9ff',
+      //   message: 'パンチ距離延長！',
+      //   stackStep: 0.12,
+      //   maxMultiplier: 3.2
+      // },
+      {
+        id: 'charge',
+        name: 'パンチチャージ短縮',
+        iconLabel: 'CHARGE',
+        icon: 'CHG',
+        color: '#ffd166',
+        message: 'チャージ時間短縮！',
+        stackStep: 0.3,
+        maxMultiplier: 2.8
+      },
+      {
+        id: 'speed',
+        name: '移動速度アップ',
+        iconLabel: 'SPEED',
+        icon: 'SPD',
+        color: '#7dffa6',
+        message: '移動速度アップ！',
+        stackStep: 0.2,
+        maxMultiplier: 3.0
+      },
+      {
+        id: 'jump',
+        name: 'ジャンプ力アップ',
+        iconLabel: 'JUMP',
+        icon: 'JMP',
+        color: '#bda2ff',
+        message: 'ジャンプ力アップ！',
+        stackStep: 0.12,
+        maxMultiplier: 2.8
+      }
+    ];
 
     // --- Math Helpers ---
     function closestPointOnSegment(point, start, end) {
@@ -1253,6 +1348,8 @@
         this.camera = camera;
         this.domElement = domElement;
         this.scene = scene; // Need scene to add wrapper
+        this.speedMultiplier = 1.0;
+        this.jumpMultiplier = 1.0;
 
         // Player HP
         this.hp = 100;
@@ -1486,7 +1583,8 @@
 
         // 2. Physics & Gravity
         // --- Normal Physics ---
-        const speed = this.keys.sprint ? Config.playerSpeed * Config.sprintMultiplier : Config.playerSpeed;
+        const speedBase = this.keys.sprint ? Config.playerSpeed * Config.sprintMultiplier : Config.playerSpeed;
+        const speed = speedBase * this.speedMultiplier;
 
         // Input Vector (Local to Camera/Player)
         const input = new THREE.Vector3();
@@ -1519,18 +1617,20 @@
         // Ground Collision (Spherical)
         const distFromCenter = pos.length();
         const surfaceHeight = Config.planetRadius; // Wrapper is at feet level
+        const radialUpNow = pos.clone().normalize();
+        const radialUpSpeed = this.velocity.dot(radialUpNow);
+        const canSnapToGround =
+          distFromCenter <= surfaceHeight + Config.groundSnapDistance &&
+          radialUpSpeed <= Config.groundSnapMaxUpSpeed;
 
-        if (distFromCenter <= surfaceHeight) {
+        if (canSnapToGround) {
           this.onGround = true;
           // Snap to surface
           this.wrapper.position.copy(pos.normalize().multiplyScalar(surfaceHeight));
-
-          // Kill radial velocity (downward speed)
-          // project velocity onto gravityDir and subtract it if it's pointing down
-          const radialSpeed = this.velocity.dot(gravityDir);
-          if (radialSpeed > 0) { // Moving towards center
-            this.velocity.addScaledVector(gravityDir, -radialSpeed);
-          }
+          // Kill radial velocity both inward/outward while grounded to avoid dash-lift.
+          const upGround = this.wrapper.position.clone().normalize();
+          const radialComponent = upGround.multiplyScalar(this.velocity.dot(upGround));
+          this.velocity.sub(radialComponent);
 
           // Apply Movement (Directly set velocity for responsiveness or add acceleration)
           // For tight controls, let's blend velocity
@@ -1547,7 +1647,7 @@
         if (this.onGround && this.jumpBuffer > 0) {
           // Jump in direction of Normal (Up)
           const jumpDir = pos.clone().normalize();
-          this.velocity.addScaledVector(jumpDir, Config.jumpForce);
+          this.velocity.addScaledVector(jumpDir, Config.jumpForce * this.jumpMultiplier);
           this.onGround = false;
           this.jumpBuffer = 0;
         }
@@ -1732,6 +1832,10 @@
           // Keep controls responsive while standing on objects above planet surface.
           this.velocity.addScaledVector(moveForce, delta * 5);
           this.velocity.multiplyScalar(1 - delta * 5);
+          // Prevent upward drift while dashing on object colliders.
+          const upObj = this.wrapper.position.clone().normalize();
+          const upSpeed = this.velocity.dot(upObj);
+          if (upSpeed > 0) this.velocity.addScaledVector(upObj, -upSpeed);
 
           // Jump support when grounded on object colliders.
           if (this.jumpBuffer > 0) {
@@ -1853,9 +1957,10 @@
 
         // Include roof in collision so player can walk on top area.
         const totalHeight = height + BuildingConfig.roofHeight;
+        const colliderHeight = totalHeight + BuildingConfig.colliderDownPad;
         const collider = new BoxCollider(
-          new THREE.Vector3(width, totalHeight, depth),
-          new THREE.Vector3(0, totalHeight / 2, 0)
+          new THREE.Vector3(width, colliderHeight, depth),
+          new THREE.Vector3(0, totalHeight / 2 - BuildingConfig.colliderDownPad / 2, 0)
         );
 
         // Set position and rotation BEFORE super() so WorldObject.position reference is correct
@@ -1863,6 +1968,8 @@
 
         // Align to Surface
         const up = position.clone().normalize();
+        // Slightly embed the building into terrain to hide spherical-ground gaps.
+        group.position.addScaledVector(up, -BuildingConfig.groundEmbed);
         group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
 
         super(group, collider);
@@ -2397,6 +2504,263 @@
       }
     }
 
+    class DroppedItem {
+      constructor(scene, position, itemType) {
+        this.scene = scene;
+        this.type = itemType;
+        this.mesh = new THREE.Group();
+        this.velocity = new THREE.Vector3(
+          (Math.random() - 0.5) * 1.8,
+          (Math.random() - 0.2) * 1.8,
+          (Math.random() - 0.5) * 1.8
+        );
+        this.spinY = ItemConfig.spinYSpeedMin + Math.random() * (ItemConfig.spinYSpeedMax - ItemConfig.spinYSpeedMin);
+        this.isGrounded = false;
+        this.isDead = false;
+        this.floatPhase = Math.random() * Math.PI * 2;
+
+        const cardW = ItemConfig.cardSize;
+        const cardH = ItemConfig.cardSize;
+        const cardT = ItemConfig.cardThickness;
+        const faceTexture = this.createFaceTexture(itemType);
+        const frontMat = new THREE.MeshStandardMaterial({
+          map: faceTexture,
+          emissive: new THREE.Color(itemType.color),
+          emissiveIntensity: 0.07,
+          roughness: 0.5,
+          metalness: 0.12
+        });
+        const backMat = new THREE.MeshStandardMaterial({
+          map: faceTexture,
+          emissive: new THREE.Color(itemType.color),
+          emissiveIntensity: 0.05,
+          roughness: 0.56,
+          metalness: 0.08
+        });
+        const sideMat = new THREE.MeshStandardMaterial({
+          color: 0x41495f,
+          roughness: 0.66,
+          metalness: 0.14
+        });
+        const mats = [sideMat, sideMat, sideMat, sideMat, frontMat, backMat];
+        const card = new THREE.Mesh(new THREE.BoxGeometry(cardW, cardH, cardT), mats);
+        card.castShadow = true;
+        card.receiveShadow = true;
+        this.mesh.add(card);
+        this.card = card;
+        this.faceTexture = faceTexture;
+
+        const glow = new THREE.Mesh(
+          new THREE.PlaneGeometry(cardW * 1.05, cardH * 1.05),
+          new THREE.MeshBasicMaterial({
+            color: new THREE.Color(itemType.color),
+            transparent: true,
+            opacity: 0.028,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            toneMapped: true
+          })
+        );
+        glow.position.z = cardT * 0.51;
+        this.mesh.add(glow);
+        this.glow = glow;
+        // Attention rings: stacked vertical layers for stronger visibility cue.
+        this.attentionRings = [];
+        const ringLevels = [0.0, 0.1, 0.2];
+        for (let i = 0; i < ringLevels.length; i++) {
+          const ring = new THREE.Mesh(
+            new THREE.TorusGeometry(cardW * (0.62 + i * 0.05), 0.038 + i * 0.004, 12, 56),
+            new THREE.MeshBasicMaterial({
+              color: new THREE.Color(itemType.color),
+              transparent: true,
+              opacity: 0.42 - i * 0.08,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+              toneMapped: false
+            })
+          );
+          ring.rotation.x = Math.PI / 2;
+          // Lift up to avoid clipping into spherical ground.
+          ring.position.y = -cardH * 0.5 + ringLevels[i];
+          ring.layers.enable(1);
+          this.mesh.add(ring);
+          this.attentionRings.push(ring);
+        }
+
+        this.mesh.position.copy(position);
+        this.scene.add(this.mesh);
+      }
+
+      createFaceTexture(itemType) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 128;
+        canvas.height = 128;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+
+        const color = itemType.color;
+        const grd = ctx.createLinearGradient(0, 0, 128, 128);
+        grd.addColorStop(0, '#f6f8ff');
+        grd.addColorStop(1, '#e5ebff');
+        ctx.fillStyle = grd;
+        ctx.fillRect(0, 0, 128, 128);
+
+        ctx.lineWidth = 8;
+        ctx.strokeStyle = color;
+        ctx.strokeRect(8, 8, 112, 112);
+        this.drawItemIcon(ctx, itemType, color);
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 2;
+        return tex;
+      }
+
+      drawItemIcon(ctx, itemType, color) {
+        ctx.save();
+        ctx.translate(64, 60);
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = 8;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        switch (itemType.id) {
+          case 'power': // 爆発/拳イメージ
+            ctx.beginPath();
+            for (let i = 0; i < 8; i++) {
+              const a = (Math.PI * 2 * i) / 8;
+              const r = i % 2 === 0 ? 20 : 10;
+              const x = Math.cos(a) * r;
+              const y = Math.sin(a) * r;
+              if (i === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            ctx.closePath();
+            ctx.fill();
+            break;
+          case 'reach': // 矢印
+            ctx.beginPath();
+            ctx.moveTo(-26, 0);
+            ctx.lineTo(8, 0);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(8, -14);
+            ctx.lineTo(28, 0);
+            ctx.lineTo(8, 14);
+            ctx.closePath();
+            ctx.fill();
+            break;
+          case 'charge': // 稲妻
+            ctx.beginPath();
+            ctx.moveTo(-10, -24);
+            ctx.lineTo(6, -24);
+            ctx.lineTo(-4, -2);
+            ctx.lineTo(14, -2);
+            ctx.lineTo(-10, 24);
+            ctx.lineTo(-2, 6);
+            ctx.lineTo(-18, 6);
+            ctx.closePath();
+            ctx.fill();
+            break;
+          case 'speed': // 速度線
+            ctx.beginPath();
+            ctx.moveTo(-28, -10);
+            ctx.lineTo(16, -10);
+            ctx.moveTo(-22, 2);
+            ctx.lineTo(22, 2);
+            ctx.moveTo(-28, 14);
+            ctx.lineTo(10, 14);
+            ctx.stroke();
+            break;
+          case 'jump': // 上向き矢印
+            ctx.beginPath();
+            ctx.moveTo(0, -26);
+            ctx.lineTo(0, 18);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(-14, -12);
+            ctx.lineTo(0, -28);
+            ctx.lineTo(14, -12);
+            ctx.stroke();
+            break;
+          default:
+            ctx.beginPath();
+            ctx.arc(0, 0, 18, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+        }
+
+        ctx.restore();
+        ctx.fillStyle = '#1a2233';
+        ctx.font = 'bold 14px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(itemType.iconLabel || itemType.name, 64, 94);
+      }
+
+      update(delta) {
+        if (this.isDead) return;
+
+        const pos = this.mesh.position;
+        const radialUp = pos.clone().normalize();
+
+        if (!this.isGrounded) {
+          const gravityDir = radialUp.clone().negate();
+          this.velocity.addScaledVector(gravityDir, ItemConfig.fallGravity * delta);
+          this.velocity.multiplyScalar(Math.pow(ItemConfig.airDrag, delta * 60.0));
+          pos.addScaledVector(this.velocity, delta);
+
+          const minR = Config.planetRadius + ItemConfig.groundOffset;
+          if (pos.length() <= minR) {
+            pos.normalize().multiplyScalar(minR);
+            this.velocity.set(0, 0, 0);
+            this.isGrounded = true;
+          }
+        }
+
+        const upNow = pos.clone().normalize();
+        this.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), upNow);
+        this.floatPhase += delta * 3.1;
+        this.card.position.y = 0.06 + Math.sin(this.floatPhase) * 0.045;
+        this.card.rotation.y += this.spinY * delta;
+
+        if (this.glow) {
+          this.glow.material.opacity = 0.02 + 0.015 * Math.sin(performance.now() * 0.004);
+        }
+        if (this.attentionRings && this.attentionRings.length > 0) {
+          const t = performance.now() * 0.001;
+          for (let i = 0; i < this.attentionRings.length; i++) {
+            const ring = this.attentionRings[i];
+            const pulse = 0.34 - i * 0.06 + 0.14 * Math.sin(t * (4.2 + i * 0.55) + i * 0.8);
+            ring.material.opacity = THREE.MathUtils.clamp(pulse, 0.1, 0.6);
+            const s = 1.0 + (0.08 + i * 0.03) * Math.sin(t * (3.6 + i * 0.4) + i * 1.2);
+            ring.scale.setScalar(s);
+            ring.rotation.z += delta * (1.6 + i * 0.75);
+          }
+        }
+      }
+
+      collect() {
+        this.isDead = true;
+        this.dispose();
+      }
+
+      dispose() {
+        if (!this.mesh) return;
+        this.scene.remove(this.mesh);
+        this.mesh.traverse((obj) => {
+          if (obj.geometry) obj.geometry.dispose();
+          if (obj.material) {
+            if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+            else obj.material.dispose();
+          }
+        });
+        if (this.faceTexture) this.faceTexture.dispose();
+        this.mesh = null;
+      }
+    }
+
     class DebugCamera {
       constructor() {
         this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, Config.renderDistance);
@@ -2573,10 +2937,26 @@
         this.chargeSide = 'right';
         this.debugObjects = [];
         this.meteors = [];
+        this.items = [];
         this.bigMeteorTimer = 0;
         this.specialWarningTimer = 0;
         this.explosions = []; // Store active explosions
         this.alienAttackPings = []; // Radar pings for alien attacks
+
+        // Power-up multipliers
+        this.punchPowerMultiplier = 1.0;
+        this.punchReachMultiplier = 1.0;
+        this.punchChargeRateMultiplier = 1.0;
+        this.moveSpeedMultiplier = 1.0;
+        this.jumpPowerMultiplier = 1.0;
+        this.powerupStacks = {
+          power: 0,
+          reach: 0,
+          charge: 0,
+          speed: 0,
+          jump: 0
+        };
+        this.recalculatePowerupMultipliers();
 
         this.debugCamera = new DebugCamera();
 
@@ -2712,7 +3092,7 @@
 
         this.initWorldObjects();
         this.initNPCs();
-        this.initGrass();
+        // this.initGrass();
 
         // Player Hands
         this.initHands();
@@ -3618,6 +3998,11 @@
           this.grassMaterial.userData.shader.uniforms.time.value = time;
         }
 
+        // Apply current power-up effects to movement and jump every frame.
+        this.player.speedMultiplier = this.moveSpeedMultiplier;
+        this.player.jumpMultiplier = this.jumpPowerMultiplier;
+        this.punchChargeMaxTime = PunchConfig.chargeMaxTime / Math.max(0.35, this.punchChargeRateMultiplier);
+        this.updatePowerupHud();
         this.player.update(delta, this.objects);
         // Update agents
         this.agents.forEach(agent => agent.update(delta, this.camera, this.player, this.agents));
@@ -3697,7 +4082,7 @@
             enableLight: false
           }));
           this.showSpecialWarning(MeteorConfig.bigWarningText, MeteorConfig.bigWarningDuration);
-          this.addMessage("巨大隕石を検知！");
+          this.addMessage("巨大隕石を検知！", "warning");
         }
 
         this.updateMeteorLightsByDistance();
@@ -3735,7 +4120,7 @@
 
               if (dist < hitRadius) {
                 // Agent dies
-                this.addMessage(`${agent.name}が死んでしまった！`);
+                this.addMessage(`${agent.name}が死んでしまった！`, "danger");
 
                 // Nearby Agent reaction
                 const witness = this.agents.find(n => n !== agent && !n.isDead && n.role === 'civilian' && n.mesh.position.distanceTo(agent.mesh.position) < MeteorConfig.witnessRange);
@@ -3748,7 +4133,7 @@
                     `嘘だろ...${agent.name}...`
                   ];
                   const line = lines[Math.floor(Math.random() * lines.length)];
-                  this.addMessage(`${witness.name}: ${line}`);
+                  this.addMessage(`${witness.name}: ${line}`, "npc");
                 }
 
                 agent.die();
@@ -3783,7 +4168,7 @@
             const onGroundHugeImpact = m.isHuge && m.deathReason === 'ground';
             if (onGroundHugeImpact) {
               this.showSpecialWarning("IMPACT: エイリアン大量発生", MeteorConfig.bigWarningDuration);
-              this.addMessage("巨大隕石が地表に衝突！");
+              this.addMessage("巨大隕石が地表に衝突！", "danger");
               for (let k = 0; k < MeteorConfig.bigAlienSpawnCount; k++) {
                 const currentEnemyCount = this.agents.filter(a => a.role === 'enemy').length;
                 if (currentEnemyCount >= MeteorConfig.bigAlienCap) break;
@@ -3827,6 +4212,22 @@
           ex.update(delta);
           if (ex.isDead) {
             this.explosions.splice(i, 1);
+          }
+        }
+
+        // Update dropped items and collect nearby items.
+        for (let i = this.items.length - 1; i >= 0; i--) {
+          const item = this.items[i];
+          item.update(delta);
+          if (item.isDead) {
+            this.items.splice(i, 1);
+            continue;
+          }
+          const dist = item.mesh.position.distanceTo(this.player.wrapper.position);
+          if (dist <= ItemConfig.pickupRadius) {
+            this.applyItemEffect(item.type);
+            item.collect();
+            this.items.splice(i, 1);
           }
         }
 
@@ -3926,9 +4327,9 @@
               const handLocal = handObj.getWorldPosition(new THREE.Vector3()).applyMatrix4(invCamMat);
               reach = Math.max(PunchConfig.reachMin, -handLocal.z + PunchConfig.reachBuffer + charge * PunchConfig.reachChargeBonus);
             }
-            reach = Math.min(reach, PunchConfig.reachMax);
+            reach = Math.min(reach * this.punchReachMultiplier, PunchConfig.reachMax);
             const sideScale = THREE.MathUtils.lerp(PunchConfig.sideScaleBase, PunchConfig.sideScaleMax, charge);
-            const power = THREE.MathUtils.lerp(PunchConfig.powerBase, PunchConfig.powerMax, charge);
+            const power = THREE.MathUtils.lerp(PunchConfig.powerBase, PunchConfig.powerMax, charge) * this.punchPowerMultiplier;
             const getPunchBox = () => {
               const minX = (side === 'right' ? -0.2 : -1.0) * sideScale;
               const maxX = (side === 'right' ? 1.0 : 0.2) * sideScale;
@@ -3999,7 +4400,7 @@
                   agent.launchKill(PunchConfig.maxChargeEnemyVanishDelay);
                 } else {
                   agent.takeKnockback(punchDir, 15 * power);
-                  if (agent.takeDamage) agent.takeDamage(25 * power);
+                  if (isEnemy && agent.takeDamage) agent.takeDamage(25 * power);
                 }
                 state.hasHit = true;
                 // this.addMessage(`${agent.name}にパンチ！`); // Optional
@@ -4014,6 +4415,7 @@
               if (isSphereIntersectPunchBox(localPos, meteorRadius)) {
                 const punchDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camQuat);
                 meteor.takeHit(punchDir, 100 * power);
+                this.trySpawnMeteorItem(meteor.mesh.position, meteor.isHuge);
                 this.emitNearbyCivilianMessage(
                   meteor.mesh.position,
                   ["ナイスパンチ！", "やるじゃない！", "助かった！", "その調子！"],
@@ -4376,6 +4778,82 @@
         });
       }
 
+      getRandomItemType() {
+        const idx = Math.floor(Math.random() * ItemTypeConfig.length);
+        return ItemTypeConfig[idx];
+      }
+
+      trySpawnMeteorItem(meteorPos, isHuge = false) {
+        const dropChance = isHuge ? ItemConfig.dropChanceHuge : ItemConfig.dropChanceNormal;
+        if (Math.random() > dropChance) return;
+        const type = this.getRandomItemType();
+        const dropPos = meteorPos.clone();
+        const lift = dropPos.clone().normalize().multiplyScalar((isHuge ? 3.0 : 1.6) + Math.random() * 1.2);
+        dropPos.add(lift);
+        const item = new DroppedItem(this.scene, dropPos, type);
+        this.items.push(item);
+      }
+
+      recalculatePowerupMultipliers() {
+        const getType = (id) => ItemTypeConfig.find((t) => t.id === id);
+        const calc = (id) => {
+          const t = getType(id);
+          if (!t) return 1.0;
+          const stack = this.powerupStacks[id] || 0;
+          return Math.min(t.maxMultiplier, 1.0 + stack * t.stackStep);
+        };
+        this.punchPowerMultiplier = calc('power');
+        this.punchReachMultiplier = calc('reach');
+        this.punchChargeRateMultiplier = calc('charge');
+        this.moveSpeedMultiplier = calc('speed');
+        this.jumpPowerMultiplier = calc('jump');
+      }
+
+      applyItemEffect(type) {
+        if (!type || !type.id) return;
+        const id = type.id;
+        const maxStack = Math.max(0, Math.floor(((type.maxMultiplier || 1.0) - 1.0) / (type.stackStep || 1)));
+        this.powerupStacks[id] = Math.min(maxStack, (this.powerupStacks[id] || 0) + 1);
+        this.recalculatePowerupMultipliers();
+
+        this.addMessage(`アイテム取得: ${type.name}`, "item");
+        if (type.message) this.addMessage(type.message, "item");
+      }
+
+      updatePowerupHud() {
+        const makeRiseMarkup = (stackCount) => {
+          const clamped = Math.max(0, stackCount);
+          if (clamped === 0) return '';
+          // 1..5 を繰り返し表示: 6個目なら1個表示に戻る
+          const visible = ((clamped - 1) % 5) + 1;
+          // 5個ごとに色段階を進める（1始まり、5段で循環）
+          const tier = (Math.floor((clamped - 1) / 5) % 5) + 1;
+          let html = '';
+          for (let i = 0; i < visible; i++) {
+            html += `<span class="rise-mark rise-tier-${tier}" style="--idx:${i}">▲</span>`;
+          }
+          return html;
+        };
+        const setIcon = (iconId, riseId, stackCount) => {
+          const icon = document.getElementById(iconId);
+          const rise = document.getElementById(riseId);
+          if (!icon || !rise) return false;
+          const active = stackCount > 0;
+          icon.classList.toggle('active', active);
+          rise.innerHTML = makeRiseMarkup(stackCount);
+          return active;
+        };
+
+        const activeCount =
+          (setIcon('buff-power-icon', 'buff-power-rise', this.powerupStacks.power || 0) ? 1 : 0) +
+          (setIcon('buff-reach-icon', 'buff-reach-rise', this.powerupStacks.reach || 0) ? 1 : 0) +
+          (setIcon('buff-charge-icon', 'buff-charge-rise', this.powerupStacks.charge || 0) ? 1 : 0) +
+          (setIcon('buff-speed-icon', 'buff-speed-rise', this.powerupStacks.speed || 0) ? 1 : 0) +
+          (setIcon('buff-jump-icon', 'buff-jump-rise', this.powerupStacks.jump || 0) ? 1 : 0);
+        const strip = document.getElementById('powerup-strip');
+        if (strip) strip.classList.toggle('empty', activeCount === 0);
+      }
+
       addAlienAttackPing(position, duration = 2.6) {
         if (!position) return;
         const nowPos = position.clone();
@@ -4400,7 +4878,7 @@
 
         const line = lines[Math.floor(Math.random() * lines.length)];
         if (nearest.say) nearest.say(line);
-        this.addMessage(`${nearest.name}: ${line}`);
+        this.addMessage(`${nearest.name}: ${line}`, "npc");
       }
 
       emitCivilianHelpMessage(victim, attacker) {
@@ -4423,12 +4901,12 @@
         warningEl.classList.add('visible');
       }
 
-      addMessage(text) {
+      addMessage(text, type = 'default') {
         const log = document.getElementById('message-log');
         if (!log) return;
 
         const item = document.createElement('div');
-        item.className = 'message-item';
+        item.className = `message-item msg-${type}`;
         item.textContent = text;
         log.appendChild(item);
 

@@ -334,6 +334,36 @@ canvas {
     backdrop-filter: blur(4px);
 }
 
+.message-item.msg-default {
+    background: rgba(20, 0, 0, 0.7);
+    color: #ffcccc;
+    border-left-color: #ff4444;
+}
+
+.message-item.msg-warning {
+    background: rgba(70, 20, 0, 0.72);
+    color: #ffd8b0;
+    border-left-color: #ff9f43;
+}
+
+.message-item.msg-danger {
+    background: rgba(90, 0, 0, 0.72);
+    color: #ffd0d0;
+    border-left-color: #ff4d4d;
+}
+
+.message-item.msg-item {
+    background: rgba(10, 45, 25, 0.72);
+    color: #d5ffe6;
+    border-left-color: #49d17d;
+}
+
+.message-item.msg-npc {
+    background: rgba(15, 25, 65, 0.72);
+    color: #d8e6ff;
+    border-left-color: #78a9ff;
+}
+
 @keyframes msg-slide-in {
     from {
         opacity: 0;
@@ -507,6 +537,111 @@ canvas {
     background: linear-gradient(90deg, #ff4444, #ff0000);
     width: 100%;
     transition: width 0.2s ease-out;
+}
+
+#powerup-strip {
+    position: absolute;
+    bottom: 20px;
+    left: 336px;
+    min-height: 40px;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    border: none;
+    display: flex;
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+}
+
+#powerup-strip.empty {
+    display: none;
+}
+
+.powerup-chip {
+    position: relative;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    box-shadow: inset 0 0 8px rgba(255, 255, 255, 0.14), 0 0 10px rgba(0, 0, 0, 0.35);
+}
+
+.powerup-chip.active {
+    display: inline-flex;
+}
+
+.chip-glyph {
+    font-size: 14px;
+    font-weight: 700;
+    color: #f7fbff;
+    text-shadow: 0 0 4px rgba(255, 255, 255, 0.45);
+}
+
+.icon-power {
+    background: linear-gradient(135deg, #e65a3d, #8a1f14);
+}
+
+.icon-reach {
+    background: linear-gradient(135deg, #3d92e6, #1a3f7a);
+}
+
+.icon-charge {
+    background: linear-gradient(135deg, #ffffff, #c4bdad);
+}
+
+.icon-speed {
+    background: linear-gradient(135deg, #35c37b, #1d6b45);
+}
+
+.icon-jump {
+    background: linear-gradient(135deg, #8a71e8, #3f3278);
+}
+
+.chip-rise {
+    position: absolute;
+    top: 0;
+    right: -8px;
+    width: 14px;
+    height: 0;
+    padding: 0;
+    pointer-events: none;
+}
+
+.rise-mark {
+    position: absolute;
+    right: 0;
+    top: calc(-8px - (var(--idx) * 6px));
+    display: block;
+    font-size: 13px;
+    line-height: 1;
+    font-weight: 800;
+    text-shadow: 0 0 6px rgba(255, 255, 255, 0.28);
+}
+
+.rise-tier-1 {
+    color: #8dffb8;
+}
+
+.rise-tier-2 {
+    color: #00ccff;
+}
+
+.rise-tier-3 {
+    color: #ffe078;
+}
+
+.rise-tier-4 {
+    color: #ff2323;
+}
+
+.rise-tier-5 {
+    color: #8222ff;
 }
 
 /* World HP Bars */
