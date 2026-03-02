@@ -429,7 +429,14 @@
       particleSpeedMax: 50, // 粒子の最大速度
       particleUpBias: 0.2, // 上方向バイアス
       particleUpRange: 0.5, // 上方向のばらつき
-      gravity: new THREE.Vector3(0, -60, 0) // 爆発の重力
+      gravity: new THREE.Vector3(0, -60, 0), // 爆発の重力
+      blastRadius: 10.0, // 爆風半径（当たり判定）
+      blastDamagePlayer: 28, // 爆風のプレイヤーダメージ
+      blastDamageCivilian: 140, // 爆風の住民ダメージ（実質即死）
+      blastDamageEnemy: 85, // 爆風のエイリアンダメージ
+      blastKnockback: 20, // 爆風ノックバック
+      hugeScale: 1.9, // 巨大隕石時の爆発スケール倍率
+      spawnImmunityMs: 1800 // 爆発直後に生まれたエイリアンの爆風無効時間
     };
 
     const ItemConfig = {
@@ -2370,7 +2377,9 @@
           this.trailSmoke.material.opacity = THREE.MathUtils.clamp(MeteorConfig.smokeOpacity * (0.85 + 0.25 * speedRatio), 0.08, 0.38);
         }
 
-        if (this.mesh.position.length() < Config.planetRadius) {
+        // Ground impact when the meteor surface reaches the planet surface.
+        // Using center-only check causes huge meteors to die by NPC hits first.
+        if (this.mesh.position.length() <= Config.planetRadius + this.radius) {
           this.isDead = true;
           this.deathReason = 'ground';
         }
@@ -2417,22 +2426,62 @@
     }
 
     class Explosion {
-      constructor(scene, position) {
+      constructor(scene, position, options = {}) {
         this.scene = scene;
         this.particles = [];
         this.isDead = false;
         this.lifeTime = 0;
-        this.maxLife = ExplosionConfig.maxLife; // Slightly longer life
+        this.scale = options.scale ?? 1.0;
+        this.maxLife = ExplosionConfig.maxLife * THREE.MathUtils.lerp(1.0, 1.2, this.scale - 1.0); // Slightly longer life on huge impacts
+        this.position = position.clone();
+        this.blastApplied = false;
+        this.blastRadius = ExplosionConfig.blastRadius * this.scale;
+        this.immuneAgents = new Set(options.immuneAgents || []);
 
-        // 1. Central Flash (Shockwave)
-        const flashGeo = new THREE.SphereGeometry(ExplosionConfig.flashRadius, ExplosionConfig.flashSegments, ExplosionConfig.flashSegments);
-        const flashMat = new THREE.MeshBasicMaterial({ color: 0xffffaa, transparent: true, opacity: 1.0 });
+        // 1. Central flash and fireball core
+        const flashGeo = new THREE.SphereGeometry(ExplosionConfig.flashRadius * this.scale, ExplosionConfig.flashSegments, ExplosionConfig.flashSegments);
+        const flashMat = new THREE.MeshBasicMaterial({ color: 0xffffcc, transparent: true, opacity: 1.0, blending: THREE.AdditiveBlending });
         this.flash = new THREE.Mesh(flashGeo, flashMat);
         this.flash.position.copy(position);
+        this.flash.layers.enable(1);
         this.scene.add(this.flash);
 
-        // 2. Debris Particles
-        const particleCount = ExplosionConfig.particleCount; // Increased count
+        const fireballGeo = new THREE.SphereGeometry(ExplosionConfig.flashRadius * 0.8 * this.scale, 18, 18);
+        const fireballMat = new THREE.MeshBasicMaterial({
+          color: 0xff8a2f,
+          transparent: true,
+          opacity: 0.92,
+          blending: THREE.AdditiveBlending
+        });
+        this.fireball = new THREE.Mesh(fireballGeo, fireballMat);
+        this.fireball.position.copy(position);
+        this.fireball.layers.enable(1);
+        this.scene.add(this.fireball);
+
+        // 2. Shockwave rings (billboarded to camera)
+        this.shockRings = [];
+        for (let i = 0; i < 2; i++) {
+          const outerR = (1.35 + i * 0.55) * this.scale;
+          const innerR = outerR * 0.72;
+          const ring = new THREE.Mesh(
+            new THREE.RingGeometry(innerR, outerR, 64),
+            new THREE.MeshBasicMaterial({
+              color: i === 0 ? 0xffb347 : 0xff7a2a,
+              transparent: true,
+              opacity: 0.72 - i * 0.2,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+              side: THREE.DoubleSide
+            })
+          );
+          ring.position.copy(position);
+          ring.layers.enable(1);
+          this.scene.add(ring);
+          this.shockRings.push(ring);
+        }
+
+        // 3. Debris Particles
+        const particleCount = Math.floor(ExplosionConfig.particleCount * THREE.MathUtils.clamp(this.scale, 1.0, 2.2));
         const geometry = new THREE.BoxGeometry(ExplosionConfig.particleSize, ExplosionConfig.particleSize, ExplosionConfig.particleSize);
 
         // Colors: Red, Orange, Yellow
@@ -2445,7 +2494,8 @@
           mesh.position.copy(position);
 
           // Random velocity outward (Explosive!)
-          const speed = ExplosionConfig.particleSpeedMin + Math.random() * (ExplosionConfig.particleSpeedMax - ExplosionConfig.particleSpeedMin);
+          const speed = (ExplosionConfig.particleSpeedMin + Math.random() * (ExplosionConfig.particleSpeedMax - ExplosionConfig.particleSpeedMin))
+            * THREE.MathUtils.lerp(1.0, 1.15, this.scale - 1.0);
           const velocity = new THREE.Vector3(
             (Math.random() - 0.5),
             (Math.random() * ExplosionConfig.particleUpRange + ExplosionConfig.particleUpBias), // Upward bias
@@ -2469,9 +2519,26 @@
 
         // Flash Update: Expand and Fade
         if (this.flash) {
-          const flashScale = 1.0 + progress * ExplosionConfig.flashScale; // Expand rapidly
+          const flashScale = 1.0 + progress * (ExplosionConfig.flashScale * THREE.MathUtils.lerp(1.0, 1.25, this.scale - 1.0)); // Expand rapidly
           this.flash.scale.setScalar(flashScale);
           this.flash.material.opacity = Math.max(0, 1.0 - progress * ExplosionConfig.flashFade); // Fade quick
+        }
+        if (this.fireball) {
+          const fbScale = 0.9 + progress * 5.0;
+          this.fireball.scale.setScalar(fbScale);
+          this.fireball.material.opacity = Math.max(0, 0.9 - progress * 1.6);
+        }
+        if (this.shockRings && this.shockRings.length > 0) {
+          const game = window.game;
+          const activeCamera = (game && game.debugCamera && game.debugCamera.isActive) ? game.debugCamera.camera : (game ? game.camera : null);
+          const camPos = activeCamera ? activeCamera.getWorldPosition(new THREE.Vector3()) : null;
+          for (let i = 0; i < this.shockRings.length; i++) {
+            const ring = this.shockRings[i];
+            const base = 1.0 + progress * ((7.0 + i * 2.0) * THREE.MathUtils.lerp(1.0, 1.2, this.scale - 1.0));
+            ring.scale.setScalar(base);
+            ring.material.opacity = Math.max(0, (0.72 - i * 0.2) * (1.0 - progress * 1.15));
+            if (camPos) ring.lookAt(camPos);
+          }
         }
 
         // Particle Update
@@ -2489,12 +2556,67 @@
         }
       }
 
+      applyBlast(player, agents) {
+        if (this.blastApplied) return;
+        this.blastApplied = true;
+
+        // Player blast damage + knockback
+        if (player && player.wrapper) {
+          const d = this.position.distanceTo(player.wrapper.position);
+          if (d < this.blastRadius) {
+            const f = 1.0 - THREE.MathUtils.clamp(d / this.blastRadius, 0, 1);
+            if (player.takeDamage) player.takeDamage(ExplosionConfig.blastDamagePlayer * (0.45 + 0.55 * f));
+            const dir = player.wrapper.position.clone().sub(this.position).normalize();
+            player.velocity.addScaledVector(dir, ExplosionConfig.blastKnockback * (0.55 + 0.45 * f));
+          }
+        }
+
+        if (!agents) return;
+        for (let i = 0; i < agents.length; i++) {
+          const a = agents[i];
+          if (!a || a.isDead) continue;
+          if (a.explosionImmuneUntil && performance.now() < a.explosionImmuneUntil) continue;
+          const p = a.wrapper ? a.wrapper.position : a.mesh.position;
+          const d = this.position.distanceTo(p);
+          if (d >= this.blastRadius) continue;
+          if (this.immuneAgents.has(a)) continue;
+          const f = 1.0 - THREE.MathUtils.clamp(d / this.blastRadius, 0, 1);
+          const baseDamage = a.role === 'civilian'
+            ? ExplosionConfig.blastDamageCivilian
+            : (a.role === 'enemy' ? ExplosionConfig.blastDamageEnemy : 60);
+          if (a.takeDamage) a.takeDamage(baseDamage * (0.4 + 0.6 * f));
+          if (a.takeKnockback) {
+            const dir = p.clone().sub(this.position).normalize();
+            a.takeKnockback(dir, ExplosionConfig.blastKnockback * (0.45 + 0.55 * f));
+          }
+        }
+      }
+
+      addImmuneAgent(agent) {
+        if (!agent) return;
+        this.immuneAgents.add(agent);
+      }
+
       dispose() {
         if (this.flash) {
           this.scene.remove(this.flash);
           this.flash.geometry.dispose();
           this.flash.material.dispose();
           this.flash = null;
+        }
+        if (this.fireball) {
+          this.scene.remove(this.fireball);
+          this.fireball.geometry.dispose();
+          this.fireball.material.dispose();
+          this.fireball = null;
+        }
+        if (this.shockRings) {
+          for (const ring of this.shockRings) {
+            this.scene.remove(ring);
+            ring.geometry.dispose();
+            ring.material.dispose();
+          }
+          this.shockRings = null;
         }
         for (const p of this.particles) {
           this.scene.remove(p.mesh);
@@ -4093,7 +4215,7 @@
           m.update(delta, (x, z) => this.player.getGroundHeight(x, z));
 
           
-          if (!m.isDeflected) {
+          if (!m.isDeflected && !m.isDead) {
             // Check collision with Player
             if (!this.isGameOver) {
               const playerDist = m.mesh.position.distanceTo(this.player.wrapper.position);
@@ -4163,7 +4285,10 @@
 
           if (m.isDead) {
             // Trigger explosion at meteor position
-            this.explosions.push(new Explosion(this.scene, m.mesh.position.clone()));
+            const explosion = new Explosion(this.scene, m.mesh.position.clone(), {
+              scale: m.isHuge ? ExplosionConfig.hugeScale : 1.0
+            });
+            this.explosions.push(explosion);
 
             const onGroundHugeImpact = m.isHuge && m.deathReason === 'ground';
             if (onGroundHugeImpact) {
@@ -4183,13 +4308,18 @@
                   spawnPos.normalize().multiplyScalar(minLen);
                 }
                 const alien = new Alien(this.scene, spawnPos);
+                alien.explosionImmuneUntil = performance.now() + ExplosionConfig.spawnImmunityMs;
                 this.agents.push(alien);
+                // Aliens spawned by this huge impact are immune to this specific blast.
+                explosion.addImmuneAgent(alien);
               }
             } else {
               const alienCount = this.agents.filter(a => a.role === 'enemy').length;
               if (alienCount < MeteorConfig.alienMaxCount) {
                 const alien = new Alien(this.scene, m.mesh.position.clone());
+                alien.explosionImmuneUntil = performance.now() + ExplosionConfig.spawnImmunityMs;
                 this.agents.push(alien);
+                explosion.addImmuneAgent(alien);
               }
             }
 
@@ -4209,6 +4339,7 @@
         // Update explosions
         for (let i = this.explosions.length - 1; i >= 0; i--) {
           const ex = this.explosions[i];
+          ex.applyBlast(this.player, this.agents);
           ex.update(delta);
           if (ex.isDead) {
             this.explosions.splice(i, 1);
@@ -4623,6 +4754,8 @@
         const margin = 50; // Distance from screen edge
         const centerX = screenWidth / 2;
         const centerY = screenHeight / 2;
+        const horizonHalfWidth = Math.min(screenWidth * 0.38, screenHeight * 0.52); // 地平線ラインの左右広がり
+        const horizonBaseY = centerY + screenHeight * 0.08; // 地平線ラインの基準Y
         const camPos = new THREE.Vector3();
         this.camera.getWorldPosition(camPos);
         const planetRadiusForOcclusion = Config.planetRadius + 0.5;
@@ -4690,21 +4823,32 @@
           dirX /= len;
           dirY /= len;
 
-          // Calculate position on screen edge
+          // Forward-facing, planet-occluded targets can be shown on a horizon ring
+          // instead of hard screen edge, so the heading is easier to read.
+          const forwardness = tangentToMeteor.dot(tangentForward);
+          // 前方かつ地面に隠れている隕石は、オフスクリーンでも地平線ライン表示に寄せる。
+          const useHorizonMarker = occludedByPlanet && forwardness > 0.0;
+
+          // Calculate indicator position
           let edgeX, edgeY;
-
-          // Find intersection with screen edge
-          const absX = Math.abs(dirX);
-          const absY = Math.abs(dirY);
-
-          if (absX * screenHeight > absY * screenWidth) {
-            // Intersects left or right edge
-            edgeX = dirX > 0 ? screenWidth - margin : margin;
-            edgeY = centerY + dirY * (Math.abs(edgeX - centerX) / absX);
+          if (useHorizonMarker) {
+            edgeX = centerX + dirX * horizonHalfWidth;
+            // ほぼ地平線上に置きつつ、方向感が消えないようにわずかに上下成分を残す。
+            edgeY = horizonBaseY + dirY * (screenHeight * 0.05);
           } else {
-            // Intersects top or bottom edge
-            edgeY = dirY > 0 ? screenHeight - margin : margin;
-            edgeX = centerX + dirX * (Math.abs(edgeY - centerY) / absY);
+            // Find intersection with screen edge
+            const absX = Math.abs(dirX);
+            const absY = Math.abs(dirY);
+
+            if (absX * screenHeight > absY * screenWidth) {
+              // Intersects left or right edge
+              edgeX = dirX > 0 ? screenWidth - margin : margin;
+              edgeY = centerY + dirY * (Math.abs(edgeX - centerX) / absX);
+            } else {
+              // Intersects top or bottom edge
+              edgeY = dirY > 0 ? screenHeight - margin : margin;
+              edgeX = centerX + dirX * (Math.abs(edgeY - centerY) / absY);
+            }
           }
 
           // Clamp to screen bounds
@@ -4728,7 +4872,8 @@
           // Create indicator element
           const indicator = document.createElement('div');
           const hugeClass = meteor.isHuge ? 'huge' : '';
-          indicator.className = `meteor-indicator ${sizeClass} ${hugeClass}`;
+          const horizonClass = useHorizonMarker ? 'horizon' : '';
+          indicator.className = `meteor-indicator ${sizeClass} ${hugeClass} ${horizonClass}`;
           indicator.style.left = `${edgeX - 12}px`;
           indicator.style.top = `${edgeY - 12}px`;
           indicator.style.setProperty('--angle', `${angle}deg`);
@@ -4751,14 +4896,22 @@
           dirY /= len;
 
           let edgeX, edgeY;
-          const absX = Math.abs(dirX);
-          const absY = Math.abs(dirY);
-          if (absX * screenHeight > absY * screenWidth) {
-            edgeX = dirX > 0 ? screenWidth - margin : margin;
-            edgeY = centerY + dirY * (Math.abs(edgeX - centerX) / absX);
+          const pingOccludedByPlanet = isOccludedByPlanet(camPos, pingPos, planetRadiusForOcclusion);
+          const pingForwardness = tangentToPing.dot(tangentForward);
+          const useHorizonMarker = pingOccludedByPlanet && pingForwardness > 0.0;
+          if (useHorizonMarker) {
+            edgeX = centerX + dirX * horizonHalfWidth;
+            edgeY = horizonBaseY + dirY * (screenHeight * 0.05);
           } else {
-            edgeY = dirY > 0 ? screenHeight - margin : margin;
-            edgeX = centerX + dirX * (Math.abs(edgeY - centerY) / absY);
+            const absX = Math.abs(dirX);
+            const absY = Math.abs(dirY);
+            if (absX * screenHeight > absY * screenWidth) {
+              edgeX = dirX > 0 ? screenWidth - margin : margin;
+              edgeY = centerY + dirY * (Math.abs(edgeX - centerX) / absX);
+            } else {
+              edgeY = dirY > 0 ? screenHeight - margin : margin;
+              edgeX = centerX + dirX * (Math.abs(edgeY - centerY) / absY);
+            }
           }
           edgeX = Math.max(margin, Math.min(screenWidth - margin, edgeX));
           edgeY = Math.max(margin, Math.min(screenHeight - margin, edgeY));
