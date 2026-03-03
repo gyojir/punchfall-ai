@@ -85,6 +85,46 @@ canvas {
     font-size: 14px;
 }
 
+#debug-panel {
+    position: absolute;
+    top: 112px;
+    right: 20px;
+    background: rgba(0, 0, 0, 0.74);
+    backdrop-filter: blur(8px);
+    padding: 12px 14px;
+    border-radius: 10px;
+    color: #fff;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    font-family: 'Courier New', monospace;
+    z-index: 12;
+}
+
+#debug-panel h3 {
+    margin: 0 0 8px 0;
+    font-size: 14px;
+    color: #ff8a8a;
+    letter-spacing: 1px;
+}
+
+#debug-panel .debug-control {
+    font-size: 12px;
+    margin: 4px 0;
+    color: #ddd;
+}
+
+#debug-panel .debug-control strong {
+    display: inline-block;
+    min-width: 34px;
+    color: #ffce88;
+}
+
+#debug-panel #fps-counter,
+#debug-panel #position-info {
+    margin-top: 6px;
+    font-size: 13px;
+}
+
 #fps-counter {
     color: #4fc3f7;
     font-weight: bold;
@@ -97,6 +137,98 @@ canvas {
 #npc-count {
     color: #ffb74d;
     font-weight: bold;
+}
+
+.npc-hud {
+    margin-top: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 9px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, rgba(38, 27, 8, 0.92), rgba(58, 18, 10, 0.88));
+    border: 1px solid rgba(255, 185, 90, 0.5);
+    box-shadow: inset 0 0 10px rgba(255, 170, 60, 0.12), 0 0 12px rgba(0, 0, 0, 0.32);
+}
+
+.npc-label {
+    font-size: 11px;
+    letter-spacing: 1px;
+    color: #ffd49b;
+    font-weight: 700;
+}
+
+.npc-value {
+    font-size: 18px;
+    line-height: 1;
+    min-width: 36px;
+    text-align: right;
+    color: #ffe18a;
+    font-weight: 800;
+    font-family: 'Courier New', monospace;
+    text-shadow: 0 0 8px rgba(255, 210, 80, 0.35);
+}
+
+.score-hud {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 9px;
+    background: linear-gradient(135deg, rgba(10, 22, 45, 0.9), rgba(18, 8, 32, 0.9));
+    border: 1px solid rgba(110, 188, 255, 0.45);
+    box-shadow: inset 0 0 10px rgba(90, 190, 255, 0.14), 0 0 14px rgba(0, 0, 0, 0.35);
+}
+
+.score-label {
+    font-size: 11px;
+    color: #9ed5ff;
+    letter-spacing: 1px;
+    font-weight: 700;
+}
+
+.score-value {
+    font-size: 22px;
+    line-height: 1;
+    font-family: 'Courier New', monospace;
+    font-weight: 800;
+    color: #9fffcf;
+    text-shadow: 0 0 10px rgba(60, 255, 175, 0.35);
+    min-width: 80px;
+    text-align: right;
+}
+
+.score-sub {
+    font-size: 11px;
+    color: #d4d9ea;
+    letter-spacing: 0.6px;
+}
+
+#score-high-value {
+    color: #fff2a6;
+    font-family: 'Courier New', monospace;
+    font-weight: 700;
+}
+
+.score-hud.pulse {
+    animation: score-pulse 0.35s ease-out;
+}
+
+@keyframes score-pulse {
+    0% {
+        transform: scale(1.0);
+        box-shadow: inset 0 0 10px rgba(90, 190, 255, 0.14), 0 0 14px rgba(0, 0, 0, 0.35);
+    }
+
+    50% {
+        transform: scale(1.04);
+        box-shadow: inset 0 0 16px rgba(90, 255, 180, 0.28), 0 0 22px rgba(70, 255, 180, 0.35);
+    }
+
+    100% {
+        transform: scale(1.0);
+        box-shadow: inset 0 0 10px rgba(90, 190, 255, 0.14), 0 0 14px rgba(0, 0, 0, 0.35);
+    }
 }
 
 /* ローディング画面 */
@@ -219,7 +351,22 @@ canvas {
 .gameover-content p {
     font-size: 24px;
     color: #ffaaaa;
-    margin-bottom: 40px;
+    margin-bottom: 16px;
+}
+
+.gameover-scoreline {
+    font-size: 22px;
+    color: #ffe4b0;
+    margin: 6px 0;
+    font-family: 'Courier New', monospace;
+    font-weight: 700;
+    text-shadow: 0 0 10px rgba(255, 180, 90, 0.45);
+}
+
+.gameover-scoreline.high {
+    color: #b8fff0;
+    text-shadow: 0 0 10px rgba(90, 255, 220, 0.4);
+    margin-bottom: 30px;
 }
 
 .gameover-content button {

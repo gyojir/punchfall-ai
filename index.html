@@ -19,13 +19,25 @@
         <li><strong>Shift</strong> - ダッシュ</li>
         <li><strong>マウス</strong> - カメラ回転</li>
         <li><strong>ESC</strong> - カーソル解除</li>
-        <li><strong>F3</strong> - デバッグ表示</li>
       </ul>
     </div>
     <div id="info-panel">
+      <div id="score-info" class="score-hud">
+        <span class="score-label">SCORE</span>
+        <span id="score-value" class="score-value">000000</span>
+        <span class="score-sub">HI <span id="score-high-value">000000</span></span>
+      </div>
+      <div id="npc-count" class="npc-hud">
+        <span class="npc-label">PEOPLE</span>
+        <span id="npc-count-value" class="npc-value">000</span>
+      </div>
+    </div>
+    <div id="debug-panel" style="display: none;">
+      <h3>DEBUG</h3>
+      <div class="debug-control"><strong>F3</strong> - コライダー表示</div>
+      <div class="debug-control"><strong>F8</strong> - デバッグカメラ</div>
       <div id="fps-counter">FPS: 0</div>
       <div id="position-info">位置: (0, 0, 0)</div>
-      <div id="npc-count">住民: 0</div>
     </div>
     <!-- 隕石レーダーHUD -->
     <div id="meteor-radar"></div>
@@ -87,6 +99,8 @@
     <div class="gameover-content">
       <h1>GAME OVER</h1>
       <p>全ての住民が失われました...</p>
+      <div class="gameover-scoreline">SCORE: <span id="gameover-score">0</span></div>
+      <div id="gameover-newhigh" class="gameover-scoreline high" style="display: none;">NEW RECORD!</div>
       <button onclick="location.reload()">リトライ</button>
     </div>
   </div>
@@ -437,6 +451,13 @@
       blastKnockback: 20, // 爆風ノックバック
       hugeScale: 1.9, // 巨大隕石時の爆発スケール倍率
       spawnImmunityMs: 1800 // 爆発直後に生まれたエイリアンの爆風無効時間
+    };
+
+    const ScoreConfig = {
+      meteorPunch: 25, // 隕石パンチ成功
+      itemPickup: 40, // アイテム取得
+      enemyDefeat: 100, // 敵撃破
+      highScoreStorageKey: 'openworld_high_score'
     };
 
     const ItemConfig = {
@@ -1566,12 +1587,8 @@
 
         if (this.hp <= 0) {
           this.hp = 0;
-          window.game.isGameOver = true;
-          document.exitPointerLock();
-          const go = document.getElementById('gameover-screen');
-          if (go) {
-            go.querySelector('p').textContent = "エイリアンにやられた...";
-            go.style.display = 'flex';
+          if (window.game && window.game.showGameOver) {
+            window.game.showGameOver("エイリアンにやられた...");
           }
         }
       }
@@ -3064,6 +3081,9 @@
         this.specialWarningTimer = 0;
         this.explosions = []; // Store active explosions
         this.alienAttackPings = []; // Radar pings for alien attacks
+        this.score = 0;
+        this.highScore = this.loadHighScore();
+        this.lastRenderedScore = -1;
 
         // Power-up multipliers
         this.punchPowerMultiplier = 1.0;
@@ -3087,6 +3107,7 @@
         this.debugGroup = new THREE.Group();
         this.debugGroup.visible = false;
         this.scene.add(this.debugGroup);
+        this.updateDebugUiVisibility();
         document.addEventListener('keydown', (e) => {
           if (e.code === 'F3') {
             e.preventDefault();
@@ -3102,6 +3123,75 @@
 
         this.lastTime = performance.now();
         this.frames = 0;
+      }
+
+      formatScore(value) {
+        return Math.floor(value).toLocaleString('en-US');
+      }
+
+      loadHighScore() {
+        try {
+          const raw = localStorage.getItem(ScoreConfig.highScoreStorageKey);
+          const num = Number(raw);
+          return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
+        } catch (e) {
+          return 0;
+        }
+      }
+
+      saveHighScore(value) {
+        try {
+          localStorage.setItem(ScoreConfig.highScoreStorageKey, String(Math.floor(value)));
+        } catch (e) {
+          // Ignore storage errors (private mode, quota, etc.)
+        }
+      }
+
+      addScore(amount) {
+        if (!Number.isFinite(amount) || amount === 0) return;
+        this.score = Math.max(0, this.score + amount);
+      }
+
+      updateScoreHud() {
+        const root = document.getElementById('score-info');
+        const scoreEl = document.getElementById('score-value');
+        const highEl = document.getElementById('score-high-value');
+        if (!root || !scoreEl || !highEl) return;
+
+        const scoreText = String(Math.floor(this.score)).padStart(6, '0');
+        const highText = String(Math.floor(this.highScore)).padStart(6, '0');
+        scoreEl.textContent = scoreText;
+        highEl.textContent = highText;
+
+        if (this.lastRenderedScore >= 0 && this.score > this.lastRenderedScore) {
+          root.classList.remove('pulse');
+          // Restart animation
+          void root.offsetWidth;
+          root.classList.add('pulse');
+        }
+        this.lastRenderedScore = this.score;
+      }
+
+      showGameOver(reasonText) {
+        if (this.isGameOver) return;
+        this.isGameOver = true;
+        document.exitPointerLock();
+
+        const isNewHighScore = this.score > this.highScore;
+        if (this.score > this.highScore) {
+          this.highScore = this.score;
+          this.saveHighScore(this.highScore);
+        }
+
+        const go = document.getElementById('gameover-screen');
+        if (!go) return;
+        const reasonEl = go.querySelector('p');
+        const scoreEl = document.getElementById('gameover-score');
+        const newHighEl = document.getElementById('gameover-newhigh');
+        if (reasonEl) reasonEl.textContent = reasonText || "全ての住民が失われました...";
+        if (scoreEl) scoreEl.textContent = this.formatScore(this.score);
+        if (newHighEl) newHighEl.style.display = isNewHighScore ? 'block' : 'none';
+        go.style.display = 'flex';
       }
 
       setupTopCamera() {
@@ -3949,6 +4039,7 @@
 
       toggleDebug() {
         this.debugGroup.visible = !this.debugGroup.visible;
+        this.updateDebugUiVisibility();
         if (this.debugGroup.visible && this.debugGroup.children.length === 0) {
           // Player Debug
           const playerWire = this.player.getWireframe();
@@ -4030,6 +4121,14 @@
             this.player.setBodyVisible(true);
           }
         }
+        this.updateDebugUiVisibility();
+      }
+
+      updateDebugUiVisibility() {
+        const debugPanel = document.getElementById('debug-panel');
+        if (!debugPanel) return;
+        const visible = !!(this.debugGroup && this.debugGroup.visible) || !!(this.debugCamera && this.debugCamera.isActive);
+        debugPanel.style.display = visible ? 'block' : 'none';
       }
 
       onResize() {
@@ -4052,7 +4151,8 @@
           const fps = Math.round((this.frames * 1000) / (t - this.lastTime));
           document.getElementById('fps-counter').textContent = `FPS: ${fps} `;
           const civCount = this.agents.filter(a => a.role === 'civilian').length;
-          document.getElementById('npc-count').textContent = `住民: ${civCount}`;
+          const civEl = document.getElementById('npc-count-value');
+          if (civEl) civEl.textContent = String(civCount).padStart(3, '0');
           this.frames = 0; this.lastTime = t;
         }
       }
@@ -4126,6 +4226,7 @@
         this.punchChargeMaxTime = PunchConfig.chargeMaxTime / Math.max(0.35, this.punchChargeRateMultiplier);
         this.updatePowerupHud();
         this.player.update(delta, this.objects);
+        this.updateScoreHud();
         // Update agents
         this.agents.forEach(agent => agent.update(delta, this.camera, this.player, this.agents));
 
@@ -4133,6 +4234,7 @@
         for (let i = this.agents.length - 1; i >= 0; i--) {
           if (this.agents[i].isDead) {
             const agent = this.agents[i];
+            if (agent.role === 'enemy') this.addScore(ScoreConfig.enemyDefeat);
             this.agents.splice(i, 1);
             // Also remove from objects array if present
             const objIdx = this.objects.indexOf(agent);
@@ -4220,11 +4322,7 @@
             if (!this.isGameOver) {
               const playerDist = m.mesh.position.distanceTo(this.player.wrapper.position);
               if (playerDist < (m.radius + MeteorConfig.playerHitRadius)) { // Meteor radius + Player radius
-                this.isGameOver = true;
-                document.exitPointerLock();
-                const goScreen = document.getElementById('gameover-screen');
-                goScreen.querySelector('p').textContent = "隕石に当たってしまった...";
-                goScreen.style.display = 'flex';
+                this.showGameOver("隕石に当たってしまった...");
                 m.isDead = true;
               }
             }
@@ -4331,9 +4429,7 @@
         // Check for game over (all Civilian Agents dead)
         const livingCivilians = this.agents.filter(a => a.role === 'civilian' && !a.isDead).length;
         if (livingCivilians === 0 && !this.isGameOver) {
-          this.isGameOver = true;
-          document.exitPointerLock();
-          document.getElementById('gameover-screen').style.display = 'flex';
+          this.showGameOver("全ての住民が失われました...");
         }
 
         // Update explosions
@@ -4546,6 +4642,7 @@
               if (isSphereIntersectPunchBox(localPos, meteorRadius)) {
                 const punchDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camQuat);
                 meteor.takeHit(punchDir, 100 * power);
+                this.addScore(ScoreConfig.meteorPunch);
                 this.trySpawnMeteorItem(meteor.mesh.position, meteor.isHuge);
                 this.emitNearbyCivilianMessage(
                   meteor.mesh.position,
@@ -4968,6 +5065,7 @@
         const maxStack = Math.max(0, Math.floor(((type.maxMultiplier || 1.0) - 1.0) / (type.stackStep || 1)));
         this.powerupStacks[id] = Math.min(maxStack, (this.powerupStacks[id] || 0) + 1);
         this.recalculatePowerupMultipliers();
+        this.addScore(ScoreConfig.itemPickup);
 
         this.addMessage(`アイテム取得: ${type.name}`, "item");
         if (type.message) this.addMessage(type.message, "item");
