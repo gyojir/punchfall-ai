@@ -428,7 +428,10 @@
       bigAlienSpawnCount: 10, // 大型隕石の地面衝突で出るエイリアン数
       bigAlienCap: 60, // 大型隕石イベント時のエイリアン上限
       bigWarningDuration: 5.0, // 特殊ワーニング表示秒数
-      bigWarningText: "WARNING: 巨大隕石 接近中" // 特殊ワーニング文言
+      bigWarningText: "WARNING: 巨大隕石 接近中", // 特殊ワーニング文言
+      impactFireGroundOffset: 0.08, // 炎を地面から少し浮かせる量
+      impactFireScatterNormal: 2.6, // 通常隕石の炎の地表散らし半径
+      impactFireScatterHuge: 5.6 // 巨大隕石の炎の地表散らし半径
     };
 
     const ExplosionConfig = {
@@ -458,6 +461,15 @@
       itemPickup: 40, // アイテム取得
       enemyDefeat: 100, // 敵撃破
       highScoreStorageKey: 'openworld_high_score'
+    };
+
+    const ImpactFireConfig = {
+      lifeNormal: 10.0, // 通常隕石の炎持続時間
+      lifeHuge: 16.0, // 巨大隕石の炎持続時間
+      radiusNormal: 1.5, // 通常隕石の炎半径
+      radiusHuge: 2.5, // 巨大隕石の炎半径
+      dpsPlayer: 16, // プレイヤーへの秒間ダメージ
+      dpsAgent: 28 // NPC/エイリアンへの秒間ダメージ
     };
 
     const ItemConfig = {
@@ -1475,7 +1487,7 @@
             case 'KeyD':
             case 'Space':
             case 'ShiftLeft':
-            return;
+              return;
           }
         }
         if (e.repeat) return;
@@ -1529,7 +1541,7 @@
             case 'KeyD':
             case 'Space':
             case 'ShiftLeft':
-            return;
+              return;
           }
         }
         switch (e.code) {
@@ -1913,6 +1925,16 @@
         group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
 
         super(group, collider);
+        this.isDestroyed = false;
+      }
+
+      destroy() {
+        if (this.isDestroyed) return;
+        this.isDestroyed = true;
+        this.collider = null;
+        if (this.mesh && this.mesh.parent) {
+          this.mesh.parent.remove(this.mesh);
+        }
       }
     }
 
@@ -1997,6 +2019,28 @@
         group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
 
         super(group, collider);
+        this.walls = walls;
+        this.roof = roof;
+        this.door = door;
+        this.isDestroyed = false;
+      }
+
+      destroy() {
+        if (this.isDestroyed) return;
+        this.isDestroyed = true;
+        this.collider = null;
+
+        // Collapse look: hide roof/door and squash/tilt walls.
+        if (this.roof) this.roof.visible = false;
+        if (this.door) this.door.visible = false;
+        if (this.walls) {
+          this.walls.scale.set(1.0, 0.35, 1.0);
+          this.walls.rotation.z = (Math.random() - 0.5) * 0.35;
+          this.walls.position.y *= 0.35;
+          if (this.walls.material && this.walls.material.color) {
+            this.walls.material.color.multiplyScalar(0.52);
+          }
+        }
       }
     }
 
@@ -2643,6 +2687,243 @@
       }
     }
 
+    class ImpactFire {
+      // Pixel-grid cellular automaton fire simulation (ala Doom fire),
+      // rendered to a CanvasTexture applied on a billboard Sprite.
+
+      constructor(scene, position, options = {}) {
+        this.scene = scene;
+        this.position = position.clone();
+        this.life = options.life ?? ImpactFireConfig.lifeNormal;
+        this.maxLife = this.life;
+        this.radius = Math.min(options.radius ?? ImpactFireConfig.radiusNormal, 6);
+        this.isDead = false;
+        this.time = 0;
+
+        // --- fire simulation grid (match gemini_fire.html reference) ---
+        this.FW = 80;
+        this.FH = 100;
+        this.firePixels = new Int32Array(this.FW * this.FH).fill(0);
+        this.maxI = 23;
+        this.intensity = 90;
+        this.wind = 2;
+        // Reference palette from gemini_fire.html
+        this.palette = [
+          [0, 0, 0, 0], [20, 5, 0, 255], [40, 10, 0, 255], [60, 15, 0, 255], [80, 20, 0, 255],
+          [100, 25, 0, 255], [120, 30, 0, 255], [140, 35, 0, 255], [160, 40, 0, 255], [180, 45, 0, 255],
+          [200, 50, 0, 255], [220, 60, 0, 255], [240, 80, 0, 255], [255, 100, 0, 255], [255, 120, 0, 255],
+          [255, 140, 0, 255], [255, 160, 20, 255], [255, 180, 40, 255], [255, 200, 60, 255], [255, 220, 80, 255],
+          [255, 230, 100, 255], [255, 240, 130, 255], [255, 250, 160, 255], [255, 255, 200, 255]
+        ];
+
+        // --- canvas for fire texture ---
+        this.canvas = document.createElement('canvas');
+        this.canvas.width  = this.FW;
+        this.canvas.height = this.FH;
+        this.fctx = this.canvas.getContext('2d');
+        this.imgData = this.fctx.createImageData(this.FW, this.FH);
+
+        this.fireTexture = new THREE.CanvasTexture(this.canvas);
+        this.fireTexture.magFilter = THREE.NearestFilter;
+        this.fireTexture.minFilter = THREE.NearestFilter;
+        this.fireTexture.generateMipmaps = false;
+
+        // --- group aligned to planet surface ---
+        this.group = new THREE.Group();
+        this.group.position.copy(this.position);
+        const up = this.position.clone().normalize();
+        this.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+
+        // Main fire billboard
+        const mat = new THREE.SpriteMaterial({
+          map: this.fireTexture,
+          transparent: true,
+          blending: THREE.NormalBlending,
+          depthWrite: false,
+        });
+        this.sprite = new THREE.Sprite(mat);
+        const sw = Math.max(this.radius * 1.9, 1.2);
+        const sh = sw * (this.FH / this.FW);
+        this.sprite.scale.set(sw, sh, 1);
+        this.sprite.position.set(0, sh * 0.2, 0); // slightly above ground
+        this.group.add(this.sprite);
+
+        // Ember sprite system (small glowing dots flying off)
+        this.embers = [];
+        const emberTexture = ImpactFire.getEmberTexture();
+        const emberCount = Math.max(8, Math.floor(this.radius * 3));
+        for (let i = 0; i < emberCount; i++) {
+          const em = new THREE.SpriteMaterial({
+            map: emberTexture, transparent: true,
+            blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0,
+          });
+          const sp = new THREE.Sprite(em);
+          this.group.add(sp);
+          this.embers.push(sp);
+          this._resetEmber(sp, true);
+        }
+
+        this.scene.add(this.group);
+      }
+
+      static emberTexture = null;
+      static getEmberTexture() {
+        if (ImpactFire.emberTexture) return ImpactFire.emberTexture;
+        const c = document.createElement('canvas'); c.width = 16; c.height = 16;
+        const ctx = c.getContext('2d');
+        const g = ctx.createRadialGradient(8,8,0,8,8,8);
+        g.addColorStop(0,   'rgba(255,230,150,1)');
+        g.addColorStop(0.35,'rgba(255,160,40,0.8)');
+        g.addColorStop(1,   'rgba(255,80,0,0)');
+        ctx.fillStyle = g; ctx.fillRect(0,0,16,16);
+        const t = new THREE.CanvasTexture(c); t.needsUpdate = true;
+        ImpactFire.emberTexture = t; return t;
+      }
+
+      _resetEmber(e, initial = false) {
+        const ang = Math.random() * Math.PI * 2;
+        const r = this.radius * (0.05 + Math.random() * 0.45);
+        e.position.set(Math.cos(ang)*r, this.radius * 0.06, Math.sin(ang)*r);
+        e.userData.vx = Math.cos(ang) * (0.08 + Math.random() * 0.38);
+        e.userData.vz = Math.sin(ang) * (0.08 + Math.random() * 0.38);
+        e.userData.vy = (0.25 + Math.random() * 0.5) * Math.max(this.radius * 0.35, 0.22);
+        e.userData.size = Math.max(this.radius * 0.04, 0.03) * (0.6 + Math.random() * 0.7);
+        e.userData.maxLife = 0.6 + Math.random() * 0.9;
+        e.userData.life = initial ? Math.random() * e.userData.maxLife : e.userData.maxLife;
+      }
+
+      _updateFireSim(intensity) {
+        const W = this.FW, H = this.FH;
+        const baseLine = (H - 1) * W;
+        const center = W / 2;
+        const spread = 12;
+        const maxI = this.maxI;
+
+        // 1) Generate fuel at the bottom center (Gaussian-like distribution)
+        for (let x = 0; x < W; x++) {
+          const dist = Math.abs(x - center);
+          const probability = Math.exp(-(dist * dist) / (2 * spread * spread)) * intensity;
+          this.firePixels[baseLine + x] = (Math.random() * 100 < probability) ? maxI : 0;
+        }
+
+        // 2) Heat propagation with coning effect (same structure as gemini_fire.html)
+        for (let y = 1; y < H; y++) {
+          for (let x = 0; x < W; x++) {
+            const idx = y * W + x;
+            const belowIdx = idx + W;
+            if (belowIdx >= W * H) continue;
+            const src = this.firePixels[belowIdx];
+
+            const decay = Math.floor(Math.random() * 2.2);
+            let shift = 0;
+            const r = Math.random();
+            if (x < W / 2) {
+              if (r < 0.3) shift = 1;
+            } else {
+              if (r < 0.3) shift = -1;
+            }
+            if (Math.random() < this.wind / 20) {
+              shift += (Math.random() > 0.5 ? 1 : -1);
+            }
+
+            const dstIdx = (idx - W) + shift;
+            if (dstIdx >= 0 && dstIdx < W * H) {
+              const originalRow = Math.floor((idx - W) / W);
+              const newRow = Math.floor(dstIdx / W);
+              if (originalRow === newRow) {
+                this.firePixels[dstIdx] = Math.max(0, src - decay);
+              }
+            }
+          }
+        }
+      }
+
+      _renderToCanvas() {
+        const data = this.imgData.data;
+        const pal  = this.palette;
+        const maxI = this.maxI;
+        for (let i = 0; i < this.firePixels.length; i++) {
+          const c = pal[Math.min(this.firePixels[i], maxI)];
+          const p = i * 4;
+          data[p] = c[0]; data[p+1] = c[1]; data[p+2] = c[2]; data[p+3] = c[3];
+        }
+        this.fctx.putImageData(this.imgData, 0, 0);
+        this.fireTexture.needsUpdate = true;
+      }
+
+      update(delta) {
+        if (this.isDead) return;
+        this.life -= delta;
+        this.time += delta;
+
+        if (this.life <= 0) { this.isDead = true; this.dispose(); return; }
+
+        const lifeRatio = THREE.MathUtils.clamp(this.life / this.maxLife, 0, 1);
+        // intensity 0..90, fades as fire dies
+        const intensity = 90 * Math.min(1, lifeRatio * 3);
+
+        this._updateFireSim(intensity);
+        this._renderToCanvas();
+
+        // Fade sprite opacity as fire dies
+        this.sprite.material.opacity = Math.min(1, lifeRatio * 2.5);
+
+        // --- ember update ---
+        const dyingFade = THREE.MathUtils.clamp(this.life / 1.0, 0, 1);
+        for (let i = 0; i < this.embers.length; i++) {
+          const e = this.embers[i];
+          e.userData.life -= delta;
+          if (e.userData.life <= 0) {
+            if (dyingFade > 0.1) this._resetEmber(e);
+            else e.material.opacity = Math.max(0, e.material.opacity - delta * 2);
+            continue;
+          }
+          e.position.x += e.userData.vx * delta;
+          e.position.y += e.userData.vy * delta;
+          e.position.z += e.userData.vz * delta;
+          e.userData.vx *= Math.max(0, 1 - delta * 1.0);
+          e.userData.vz *= Math.max(0, 1 - delta * 1.0);
+          e.userData.vy += delta * -0.35;
+          const p = 1 - e.userData.life / e.userData.maxLife;
+          e.material.opacity = Math.sin(p * Math.PI) * (0.6 + Math.random() * 0.4) * dyingFade;
+          e.scale.setScalar(e.userData.size * (1 - p * 0.45));
+        }
+      }
+
+      applyDamage(delta, player, agents) {
+        if (this.isDead) return;
+        const center = this.position;
+        const r = this.radius;
+        if (player && player.wrapper) {
+          const d = center.distanceTo(player.wrapper.position);
+          if (d < r && player.takeDamage) {
+            const f = 1.0 - THREE.MathUtils.clamp(d / r, 0, 1);
+            player.takeDamage(ImpactFireConfig.dpsPlayer * (0.35 + 0.65 * f) * delta);
+          }
+        }
+        if (agents) {
+          for (let i = 0; i < agents.length; i++) {
+            const a = agents[i];
+            if (!a || a.isDead || !a.takeDamage) continue;
+            const p = a.wrapper ? a.wrapper.position : a.mesh.position;
+            const d = center.distanceTo(p);
+            if (d >= r) continue;
+            const f = 1.0 - THREE.MathUtils.clamp(d / r, 0, 1);
+            a.takeDamage(ImpactFireConfig.dpsAgent * (0.35 + 0.65 * f) * delta);
+          }
+        }
+      }
+
+      dispose() {
+        if (!this.group) return;
+        this.scene.remove(this.group);
+        this.fireTexture.dispose();
+        this.sprite.material.dispose();
+        this.embers.forEach(e => { e.material.dispose(); });
+        this.group = null;
+        this.canvas = null;
+      }
+    }
     class DroppedItem {
       constructor(scene, position, itemType) {
         this.scene = scene;
@@ -3077,6 +3358,7 @@
         this.debugObjects = [];
         this.meteors = [];
         this.items = [];
+        this.impactFires = [];
         this.bigMeteorTimer = 0;
         this.specialWarningTimer = 0;
         this.explosions = []; // Store active explosions
@@ -4316,10 +4598,39 @@
           const m = this.meteors[i];
           m.update(delta, (x, z) => this.player.getGroundHeight(x, z));
 
-          
+
           if (!m.isDeflected && !m.isDead) {
+            // Collision with world structures (trees/buildings)
+            for (let k = 0; k < this.objects.length; k++) {
+              const obj = this.objects[k];
+              if (!obj || !obj.collider) continue;
+              if (!(obj instanceof Tree) && !(obj instanceof Building)) continue;
+              if (obj.isDestroyed) continue;
+              const objPos = obj.mesh ? obj.mesh.position : obj.position;
+
+              let objHitRadius = 1.5;
+              if (obj.collider.type === 'box' && obj.collider.size) {
+                objHitRadius = obj.collider.size.length() * 0.35;
+              } else if (obj.collider.type === 'sphere' && obj.collider.radius) {
+                objHitRadius = obj.collider.radius;
+              }
+
+              const distObj = m.mesh.position.distanceTo(objPos);
+              if (distObj < (m.radius + objHitRadius)) {
+                if (obj instanceof Tree) {
+                  obj.destroy();
+                  m.deathReason = 'tree';
+                } else if (obj instanceof Building) {
+                  obj.destroy();
+                  m.deathReason = 'building';
+                  this.addMessage("家が隕石で破壊された！", "danger");
+                }
+                m.isDead = true;
+                break;
+              }
+            }
             // Check collision with Player
-            if (!this.isGameOver) {
+            if (!m.isDead && !this.isGameOver) {
               const playerDist = m.mesh.position.distanceTo(this.player.wrapper.position);
               if (playerDist < (m.radius + MeteorConfig.playerHitRadius)) { // Meteor radius + Player radius
                 this.showGameOver("隕石に当たってしまった...");
@@ -4331,7 +4642,7 @@
             // Filter for civilians for meteor death logic? 
             // Or all agents? Let's say meteors kill civilians.
             // Aliens might be immune or also die. Let's make it kill anyone.
-            for (let j = this.agents.length - 1; j >= 0; j--) {
+            for (let j = this.agents.length - 1; j >= 0 && !m.isDead; j--) {
               const agent = this.agents[j];
               if (agent.isDead || agent.role !== 'civilian') continue;
 
@@ -4367,7 +4678,7 @@
 
             // Alien Collision (Meteor vs Alien)
             // Also check enemies?
-            for (let j = this.agents.length - 1; j >= 0; j--) {
+            for (let j = this.agents.length - 1; j >= 0 && !m.isDead; j--) {
               const agent = this.agents[j];
               if (agent.isDead || agent.role !== 'enemy') continue;
 
@@ -4387,6 +4698,35 @@
               scale: m.isHuge ? ExplosionConfig.hugeScale : 1.0
             });
             this.explosions.push(explosion);
+            if (m.deathReason === 'ground' || m.deathReason === 'tree' || m.deathReason === 'building') {
+              // Spawn multiple impact-fire instances around the impact point.
+              const impactUp = m.mesh.position.clone().normalize();
+              const tangentA = new THREE.Vector3(0, 1, 0);
+              if (Math.abs(impactUp.dot(tangentA)) > 0.92) tangentA.set(1, 0, 0);
+              const tangentX = tangentA.sub(impactUp.clone().multiplyScalar(tangentA.dot(impactUp))).normalize();
+              const tangentZ = new THREE.Vector3().crossVectors(impactUp, tangentX).normalize();
+              const fireScatter = m.isHuge ? MeteorConfig.impactFireScatterHuge : MeteorConfig.impactFireScatterNormal;
+              const fireCount = m.isHuge
+                ? (5 + Math.floor(Math.random() * 4))
+                : (2 + Math.floor(Math.random() * 3));
+              const baseLife = m.isHuge ? ImpactFireConfig.lifeHuge : ImpactFireConfig.lifeNormal;
+              const baseRadius = m.isHuge ? ImpactFireConfig.radiusHuge : ImpactFireConfig.radiusNormal;
+
+              for (let fi = 0; fi < fireCount; fi++) {
+                const fireDist = Math.sqrt(Math.random()) * fireScatter;
+                const fireAng = Math.random() * Math.PI * 2;
+                const fireOffset = tangentX.clone().multiplyScalar(Math.cos(fireAng) * fireDist)
+                  .add(tangentZ.clone().multiplyScalar(Math.sin(fireAng) * fireDist));
+                const firePos = m.mesh.position.clone().add(fireOffset).normalize()
+                  .multiplyScalar(Config.planetRadius + MeteorConfig.impactFireGroundOffset);
+                const life = baseLife * (0.72 + Math.random() * 0.58);
+                const radius = baseRadius * (0.75 + Math.random() * 0.5);
+                this.impactFires.push(new ImpactFire(this.scene, firePos, {
+                  life,
+                  radius
+                }));
+              }
+            }
 
             const onGroundHugeImpact = m.isHuge && m.deathReason === 'ground';
             if (onGroundHugeImpact) {
@@ -4440,6 +4780,14 @@
           if (ex.isDead) {
             this.explosions.splice(i, 1);
           }
+        }
+
+        // Update lingering impact fires and apply contact damage.
+        for (let i = this.impactFires.length - 1; i >= 0; i--) {
+          const fire = this.impactFires[i];
+          fire.applyDamage(delta, this.player, this.agents);
+          fire.update(delta);
+          if (fire.isDead) this.impactFires.splice(i, 1);
         }
 
         // Update dropped items and collect nearby items.
