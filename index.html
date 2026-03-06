@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>オープンワールド - 探索ゲーム</title>
+  <title>Punchfall</title>
   <link rel="stylesheet" href="style.css">
 </head>
 
@@ -16,21 +16,22 @@
       <h2>操作方法</h2>
       <ul>
         <li><strong>W/A/S/D</strong> - 移動</li>
-        <li><strong>スペース</strong> - ジャンプ</li>
+        <li><strong>スペース</strong> - ジャンプ/降下</li>
         <li><strong>Shift</strong> - ダッシュ</li>
+        <li><strong>左クリック</strong> - パンチ</li>
         <li><strong>マウス</strong> - カメラ回転</li>
         <li><strong>ESC</strong> - カーソル解除</li>
       </ul>
     </div>
     <div id="info-panel">
+      <div id="npc-count" class="npc-hud">
+        <span class="npc-label">PEOPLE</span>
+        <span id="npc-count-value" class="npc-value">000</span>
+      </div>
       <div id="score-info" class="score-hud">
         <span class="score-label">SCORE</span>
         <span id="score-value" class="score-value">000000</span>
         <span class="score-sub">HI <span id="score-high-value">000000</span></span>
-      </div>
-      <div id="npc-count" class="npc-hud">
-        <span class="npc-label">PEOPLE</span>
-        <span id="npc-count-value" class="npc-value">000</span>
       </div>
     </div>
     <div id="debug-panel" style="display: none;">
@@ -99,14 +100,12 @@
       DEBUG CAMERA</div>
   </div>
 
-  <!-- ローディング画面 -->
-  <div id="loading-screen">
-    <div class="loading-content">
-      <h1>オープンワールド</h1>
-      <div class="loading-bar">
-        <div class="loading-progress"></div>
-      </div>
-      <p>ワールドを生成中...</p>
+  <!-- ゲーム開始画面 -->
+  <div id="start-screen">
+    <div class="start-content">
+      <h1>Punchfall</h1>
+      <p class="start-tagline">隕石を弾き、住民を守れ。</p>
+      <button id="start-button" type="button">ゲーム開始</button>
     </div>
   </div>
 
@@ -268,7 +267,7 @@
       nearSpawnCount: 5, // 近距離スポーン数
       nearSpread: 0.1, // 近距離スポーンの角度幅
       nearSpreadJitter: 0.1, // 近距離スポーンの乱数幅
-      randomSpawnCount: 15, // ランダムスポーン数
+      randomSpawnCount: 5, // ランダムスポーン数
       startHeightScale: 1.05, // 初期高度倍率
       houseSpawnRatePerSec: 1.0 / 120.0, // 1軒あたりの住民スポーン率（期待値）
       maxCiviliansFromHouses: 28 // 自然増加で増える住民数の上限
@@ -442,6 +441,8 @@
       normalSpawnRadiusOffset: 180, // 通常隕石のスポーン半径追加（遠方化）
       hugeSpawnRadiusOffset: 260, // 巨大隕石のスポーン半径追加（遠方化）
       hugeWarningDistanceToPlayer: 170, // 巨大隕石警告を出すプレイヤー距離
+      groundCollisionScale: 0.6, // 地面衝突判定を見た目より少し小さくする係数
+      objectCollisionScale: 0.6, // 木/家などオブジェクト衝突判定を見た目より少し小さくする係数
       playerHitRadius: 1.0, // プレイヤー当たり半径
       npcHitRadius: 0.9, // NPC当たり半径
       alienHitRadius: 1.0, // エイリアン当たり半径
@@ -501,6 +502,7 @@
       meteorPunch: 100, // 隕石パンチ成功
       itemPickup: 10, // アイテム取得
       enemyDefeat: 50, // 敵撃破
+      meteorLaunchedAlienIntercept: 500, // 吹っ飛び中エイリアンを隕石に当てた高得点
       highScoreStorageKey: 'openworld_high_score'
     };
 
@@ -1492,6 +1494,7 @@
 
         this.controlsEnabled = true;
         this.camControlsEnabled = true;
+        this.pointerLockBlockUntil = performance.now() + 500;
 
         // Player Body Mesh (Visible only in Debug)
         const bodyGeo = new THREE.CapsuleGeometry(0.5, 1.8 - 1.0, 4, 8); // radius 0.5, length 0.8
@@ -1513,6 +1516,8 @@
         // Mouse Look
         document.addEventListener('click', () => {
           if (window.game && window.game.isGameOver) return;
+          if (window.game && !window.game.hasGameStarted) return;
+          if (performance.now() < this.pointerLockBlockUntil) return;
           this.domElement.requestPointerLock();
         });
 
@@ -1938,15 +1943,18 @@
           // Keep controls responsive while standing on objects above planet surface.
           this.velocity.addScaledVector(moveForce, delta * 5);
           this.velocity.multiplyScalar(1 - delta * 5);
-          // Prevent upward drift while dashing on object colliders.
+          // Kill radial velocity on object-ground too (both inward/outward) so jump height is consistent.
           const upObj = this.wrapper.position.clone().normalize();
-          const upSpeed = this.velocity.dot(upObj);
-          if (upSpeed > 0) this.velocity.addScaledVector(upObj, -upSpeed);
+          const radialComponentObj = upObj.clone().multiplyScalar(this.velocity.dot(upObj));
+          this.velocity.sub(radialComponentObj);
 
           // Jump support when grounded on object colliders.
           if (this.jumpBuffer > 0) {
             const jumpDir = this.wrapper.position.clone().normalize();
-            this.velocity.addScaledVector(jumpDir, Config.jumpForce);
+            // Enforce fixed radial jump speed from roofs/objects (same feel as ground jump).
+            const currentRadial = this.velocity.dot(jumpDir);
+            this.velocity.addScaledVector(jumpDir, -currentRadial);
+            this.velocity.addScaledVector(jumpDir, Config.jumpForce * this.jumpMultiplier);
             this.onGround = false;
             this.jumpBuffer = 0;
           }
@@ -2533,7 +2541,8 @@
         }
 
         // Ground impact when the meteor surface reaches the planet surface.
-        if (this.mesh.position.length() <= Config.planetRadius + this.radius) {
+        const groundHitRadius = Config.planetRadius + this.radius * MeteorConfig.groundCollisionScale;
+        if (this.mesh.position.length() <= groundHitRadius) {
           this.isDead = true;
           this.deathReason = 'ground';
         }
@@ -3421,6 +3430,7 @@
         window.game = this; // Expose for global access
 
         this.clock = new THREE.Clock();
+        this.hasGameStarted = false;
         this.objects = [];
         this.agents = []; // Unified list for NPCs, Aliens, etc.
 
@@ -3490,6 +3500,7 @@
         this.score = 0;
         this.highScore = this.loadHighScore();
         this.lastRenderedScore = -1;
+        this.lastRenderedCivCount = -1;
         this.gameElapsed = 0;
         this.difficultyHistory = [];
         this.difficultySampleAcc = 0;
@@ -3586,8 +3597,17 @@
           // Restart animation
           void root.offsetWidth;
           root.classList.add('pulse');
+          this.restartValuePop(scoreEl);
         }
         this.lastRenderedScore = this.score;
+      }
+
+      restartValuePop(el) {
+        if (!el) return;
+        el.classList.remove('value-pop');
+        // Force reflow to restart CSS animation reliably.
+        void el.offsetWidth;
+        el.classList.add('value-pop');
       }
 
       showGameOver(reasonText) {
@@ -4570,7 +4590,15 @@
           document.getElementById('fps-counter').textContent = `FPS: ${fps} `;
           const civCount = this.agents.filter(a => a.role === 'civilian').length;
           const civEl = document.getElementById('npc-count-value');
-          if (civEl) civEl.textContent = String(civCount).padStart(3, '0');
+          const civRoot = document.getElementById('npc-count');
+          if (civRoot) civRoot.classList.toggle('npc-critical', civCount <= 3);
+          if (civEl) {
+            civEl.textContent = String(civCount).padStart(3, '0');
+            if (this.lastRenderedCivCount >= 0 && civCount !== this.lastRenderedCivCount) {
+              this.restartValuePop(civEl);
+            }
+          }
+          this.lastRenderedCivCount = civCount;
           const meteorEl = document.getElementById('meteor-count');
           if (meteorEl) {
             const meteorCount = this.meteors ? this.meteors.filter(m => !m.isDead).length : 0;
@@ -4895,7 +4923,8 @@
               }
 
               const distObj = m.mesh.position.distanceTo(objPos);
-              if (distObj < (m.radius + objHitRadius)) {
+              const meteorObjectHitRadius = m.radius * MeteorConfig.objectCollisionScale;
+              if (distObj < (meteorObjectHitRadius + objHitRadius)) {
                 if (obj instanceof Tree) {
                   obj.destroy();
                   m.deathReason = 'tree';
@@ -4964,8 +4993,16 @@
               const agentPos = agent.wrapper ? agent.wrapper.position : agent.mesh.position;
               const dist = m.mesh.position.distanceTo(agentPos);
               if (dist < (m.radius + MeteorConfig.alienHitRadius)) {
+                const wasLaunched = !!(agent.ignoreGravity || agent.vanishTimer > 0);
                 agent.die();
                 m.isDead = true;
+                if (wasLaunched) {
+                  // Player-launched alien intercepted a meteor:
+                  // suppress post-explosion alien spawn and grant a large bonus.
+                  m.deathReason = 'launchedAlien';
+                  this.addScore(ScoreConfig.meteorLaunchedAlienIntercept);
+                  this.addMessage("迎撃成功！隕石を相殺", "score");
+                }
                 break;
               }
             }
@@ -5012,8 +5049,10 @@
               }
             }
 
-            const onGroundHugeImpact = m.isHuge && m.deathReason === 'ground';
-            if (onGroundHugeImpact) {
+            const onHugeMassImpact = m.isHuge &&
+              (m.deathReason === 'ground' || m.deathReason === 'tree' || m.deathReason === 'building');
+            const suppressAlienSpawn = m.deathReason === 'launchedAlien';
+            if (onHugeMassImpact && !suppressAlienSpawn) {
               this.showSpecialWarning("IMPACT: エイリアン大量発生", MeteorConfig.bigWarningDuration);
               this.addMessage("巨大隕石が地表に衝突！", "danger");
               for (let k = 0; k < MeteorConfig.bigAlienSpawnCount; k++) {
@@ -5035,7 +5074,7 @@
                 // Aliens spawned by this huge impact are immune to this specific blast.
                 explosion.addImmuneAgent(alien);
               }
-            } else {
+            } else if (!suppressAlienSpawn) {
               const alienCount = this.agents.filter(a => a.role === 'enemy').length;
               if (alienCount < MeteorConfig.alienMaxCount) {
                 const alien = new Alien(this.scene, m.mesh.position.clone());
@@ -5924,14 +5963,30 @@
     }
 
     const game = new Game();
-    game.init();
-    game.animate();
+    let gameStarted = false;
+    const startScreen = document.getElementById('start-screen');
+    const startButton = document.getElementById('start-button');
 
-    // Hide loading
-    setTimeout(() => {
-      document.getElementById('loading-screen').style.opacity = '0';
-      setTimeout(() => document.getElementById('loading-screen').style.display = 'none', 500);
-    }, 1500);
+    const startGame = () => {
+      if (gameStarted) return;
+      gameStarted = true;
+      game.hasGameStarted = true;
+      game.init();
+      game.animate();
+      // Start button click is a user gesture, so lock pointer immediately.
+      if (game.player && game.player.domElement && game.player.domElement.requestPointerLock) {
+        game.player.domElement.requestPointerLock();
+      }
+      if (startScreen) {
+        startScreen.classList.add('hide');
+        setTimeout(() => { startScreen.style.display = 'none'; }, 260);
+      }
+    };
+
+    if (startButton) startButton.addEventListener('click', startGame);
+    document.addEventListener('keydown', (e) => {
+      if (e.code === 'Enter' || e.code === 'Space') startGame();
+    });
   </script>
 </body>
 
