@@ -137,6 +137,57 @@ canvas {
     font-size: 13px;
 }
 
+.debug-chart-title {
+    margin-top: 8px;
+    font-size: 11px;
+    letter-spacing: 1px;
+    color: #9cc7ff;
+}
+
+#difficulty-chart {
+    display: block;
+    margin-top: 4px;
+    width: 220px;
+    height: 96px;
+    border-radius: 6px;
+    background: rgba(8, 14, 24, 0.72);
+    border: 1px solid rgba(160, 190, 255, 0.18);
+}
+
+.debug-chart-legend {
+    margin-top: 4px;
+    display: flex;
+    gap: 10px;
+    font-size: 10px;
+    letter-spacing: 0.6px;
+}
+
+.debug-chart-legend .legend-item {
+    position: relative;
+    padding-left: 10px;
+    color: #d5dbea;
+}
+
+.debug-chart-legend .legend-item::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 7px;
+    height: 2px;
+    transform: translateY(-50%);
+    border-radius: 2px;
+    background: #999;
+}
+
+.debug-chart-legend .legend-item.interval::before {
+    background: #6ec7ff;
+}
+
+.debug-chart-legend .legend-item.speed::before {
+    background: #ffb257;
+}
+
 #fps-counter {
     color: #4fc3f7;
     font-weight: bold;
@@ -144,6 +195,27 @@ canvas {
 
 #position-info {
     color: #81c784;
+}
+
+#meteor-count {
+    margin-top: 6px;
+    font-size: 13px;
+    color: #ffdf9a;
+}
+
+.debug-metrics {
+    margin-top: 6px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: rgba(8, 12, 18, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 11px;
+    line-height: 1.45;
+    color: #dce7ff;
+}
+
+.debug-metrics > div {
+    white-space: nowrap;
 }
 
 #npc-count {

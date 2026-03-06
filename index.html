@@ -39,6 +39,21 @@
       <div class="debug-control"><strong>F8</strong> - デバッグカメラ</div>
       <div id="fps-counter">FPS: 0</div>
       <div id="position-info">位置: (0, 0, 0)</div>
+      <div id="meteor-count">隕石: 0</div>
+      <div id="player-params" class="debug-metrics">
+        <div id="dbg-player-hp">HP: 100 / 100</div>
+        <div id="dbg-player-move">MOVE: 0.00</div>
+        <div id="dbg-player-jump">JUMP: 0.00</div>
+        <div id="dbg-player-punch">PUNCH: x1.00</div>
+        <div id="dbg-player-reach">REACH: x1.00</div>
+        <div id="dbg-player-charge">CHARGE: x1.00</div>
+      </div>
+      <div class="debug-chart-title">DIFFICULTY</div>
+      <canvas id="difficulty-chart" width="220" height="96"></canvas>
+      <div class="debug-chart-legend">
+        <span class="legend-item interval">SPAWN/s</span>
+        <span class="legend-item speed">SPEED</span>
+      </div>
     </div>
     <!-- 隕石レーダーHUD -->
     <div id="meteor-radar"></div>
@@ -128,9 +143,9 @@
 
     // --- Configuration ---
     const Config = {
-      playerSpeed: 5,
-      sprintMultiplier: 5.5,
-      jumpForce: 20,
+      playerSpeed: 4.5,
+      sprintMultiplier: 3.0,
+      jumpForce: 15,
       gravity: 20,
       groundSnapDistance: 0.35, // 地表からこの距離以内なら接地として吸着
       groundSnapMaxUpSpeed: 2.0, // 上向き速度が小さい場合のみ地表吸着を許可
@@ -254,7 +269,20 @@
       nearSpread: 0.1, // 近距離スポーンの角度幅
       nearSpreadJitter: 0.1, // 近距離スポーンの乱数幅
       randomSpawnCount: 15, // ランダムスポーン数
-      startHeightScale: 1.05 // 初期高度倍率
+      startHeightScale: 1.05, // 初期高度倍率
+      houseSpawnRatePerSec: 1.0 / 120.0, // 1軒あたりの住民スポーン率（期待値）
+      maxCiviliansFromHouses: 28 // 自然増加で増える住民数の上限
+    };
+
+    const RescueConfig = {
+      itemDropChanceOnRescueKill: 0.3, // NPCを狙っていた敵撃破時のレアドロップ率
+      playerAssistRange: 45 // 感謝/救援ドロップを有効化するプレイヤー距離
+    };
+
+    const AlienConfig = {
+      targetRange: 60, // ターゲット探索距離
+      retargetIntervalMin: 2.0, // ターゲット再評価間隔（最小）
+      retargetIntervalMax: 3.5 // ターゲット再評価間隔（最大）
     };
 
     const LightingConfig = {
@@ -407,14 +435,19 @@
       speedMax: 20, // 最大速度
       coreSpinZ: 10, // コアのZ回転速度
       coreSpinY: 5, // コアのY回転速度
-      spawnInterval: 5.0, // スポーン間隔
-      spawnRadiusOffset: 100, // スポーン半径の追加
+      spawnPerSecBase: 0.05, // 通常隕石の基準生成数（1秒あたり）
+      spawnPerSecLinearGainPerSec: 0.001, // 生成数の時間増加量（1秒ごとに加算）
+      spawnPerSecSawPeriod: 40.0, // のこぎり波の周期（秒）
+      spawnPerSecSawAmplitude: 0.2, // のこぎり波の増加振幅（周期終端で急落）
+      normalSpawnRadiusOffset: 180, // 通常隕石のスポーン半径追加（遠方化）
+      hugeSpawnRadiusOffset: 260, // 巨大隕石のスポーン半径追加（遠方化）
+      hugeWarningDistanceToPlayer: 170, // 巨大隕石警告を出すプレイヤー距離
       playerHitRadius: 1.0, // プレイヤー当たり半径
       npcHitRadius: 0.9, // NPC当たり半径
       alienHitRadius: 1.0, // エイリアン当たり半径
       alienMaxCount: 15, // エイリアン上限
       witnessRange: 30, // 目撃者の範囲
-      bigSpawnInterval: 35.0, // 大型隕石のスポーン間隔
+      bigSpawnInterval: 90.0, // 大型隕石のスポーン間隔
       bigCoreRadius: 25.0, // 大型隕石コア半径
       bigCoreBaseColor: 0x6f2a26, // 大型隕石コア基礎色
       bigTrailRadius: 9.0, // 大型隕石トレイル半径
@@ -432,7 +465,14 @@
       bigWarningText: "WARNING: 巨大隕石 接近中", // 特殊ワーニング文言
       impactFireGroundOffset: 0.08, // 炎を地面から少し浮かせる量
       impactFireScatterNormal: 2.6, // 通常隕石の炎の地表散らし半径
-      impactFireScatterHuge: 5.6 // 巨大隕石の炎の地表散らし半径
+      impactFireScatterHuge: 5.6, // 巨大隕石の炎の地表散らし半径
+      // Time-based scaling (directly by elapsed seconds)
+      speedScaleGainPerSec: 0.001, // 通常隕石速度倍率の時間増加量（1秒ごとに加算）
+      bigSpeedScaleGainPerSec: 0.016667, // 巨大隕石速度倍率の時間増加量（1秒ごとに加算）
+      maxActiveNormalBase: 8, // 通常隕石の同時存在上限（初期）
+      maxActiveNormalGainPerSec: 0.083333, // 通常隕石の同時存在上限の時間増加量（1秒ごと）
+      deflectedLifetime: 8.0, // 弾き飛ばされた隕石の最大生存時間
+      deflectedMaxDistance: 260 // 弾き飛ばされた隕石の最大中心距離
     };
 
     const ExplosionConfig = {
@@ -458,9 +498,9 @@
     };
 
     const ScoreConfig = {
-      meteorPunch: 25, // 隕石パンチ成功
-      itemPickup: 40, // アイテム取得
-      enemyDefeat: 100, // 敵撃破
+      meteorPunch: 100, // 隕石パンチ成功
+      itemPickup: 10, // アイテム取得
+      enemyDefeat: 50, // 敵撃破
       highScoreStorageKey: 'openworld_high_score'
     };
 
@@ -489,7 +529,10 @@
       spinYSpeedMin: 1.6,
       spinYSpeedMax: 3.2
     };
-
+    
+    // linear: mult = 1 + growthCoef * stack
+    // sqrt: mult = 1 + growthCoef * sqrt(stack)
+    // pow: mult = 1 + growthCoef * stack^growthPow
     const ItemTypeConfig = [
       {
         id: 'power',
@@ -497,8 +540,8 @@
         iconLabel: 'POWER',
         icon: 'POW',
         color: '#ff7a4f',
-        message: 'パンチ威力アップ！',
-        stackStep: 0.5,
+        growthType: 'linear',
+        growthCoef: 0.5,
         maxMultiplier: 3.5
       },
       // {
@@ -507,8 +550,8 @@
       //   iconLabel: 'REACH',
       //   icon: 'RNG',
       //   color: '#62b9ff',
-      //   message: 'パンチ距離延長！',
-      //   stackStep: 0.12,
+      //   growthType: 'linear',
+      //   growthCoef: 0.12,
       //   maxMultiplier: 3.2
       // },
       {
@@ -517,9 +560,9 @@
         iconLabel: 'CHARGE',
         icon: 'CHG',
         color: '#ffd166',
-        message: 'チャージ時間短縮！',
-        stackStep: 0.3,
-        maxMultiplier: 2.8
+        growthType: 'sqrt',
+        growthCoef: 2.0,
+        maxMultiplier: 10.0,
       },
       {
         id: 'speed',
@@ -527,8 +570,8 @@
         iconLabel: 'SPEED',
         icon: 'SPD',
         color: '#7dffa6',
-        message: '移動速度アップ！',
-        stackStep: 0.2,
+        growthType: 'sqrt',
+        growthCoef: 0.8,
         maxMultiplier: 3.0
       },
       {
@@ -537,8 +580,8 @@
         iconLabel: 'JUMP',
         icon: 'JMP',
         color: '#bda2ff',
-        message: 'ジャンプ力アップ！',
-        stackStep: 0.12,
+        growthType: 'linear',
+        growthCoef: 0.12,
         maxMultiplier: 2.8
       }
     ];
@@ -1130,6 +1173,9 @@
         this.hp = 150;
         this.maxHp = 150;
         if (this.hpBar) this.hpBar.classList.add('alien');
+        this.currentTarget = null;
+        this.retargetTimer = 0;
+        this.defeatRewarded = false;
 
         // Resize collider for bug shape
         this.collider = new BoxCollider(new THREE.Vector3(1.0, 0.8, 1.0), new THREE.Vector3(0, 0.4, 0));
@@ -1207,31 +1253,52 @@
         if (this.attackTimer === undefined) this.attackTimer = 0;
         if (this.attackTimer > 0) this.attackTimer -= delta;
 
-        let target = null;
-        let minDist = 60; // range
+        const getTargetPos = (t) => (t ? (t.wrapper ? t.wrapper.position : t.mesh.position) : null);
+        const isValidTarget = (t) => {
+          if (!t || t.isDead) return false;
+          const p = getTargetPos(t);
+          if (!p) return false;
+          return this.wrapper.position.distanceTo(p) <= AlienConfig.targetRange;
+        };
+        this.retargetTimer -= delta;
+        if (!isValidTarget(this.currentTarget)) this.retargetTimer = 0;
 
-        // Check Player
-        if (player) {
-          const playerPos = player.wrapper ? player.wrapper.position : player.mesh.position;
-          const d = this.wrapper.position.distanceTo(playerPos);
-          if (d < minDist) {
-            target = player;
-            minDist = d;
-          }
-        }
+        if (this.retargetTimer <= 0) {
+          let best = null;
+          let bestDist = AlienConfig.targetRange;
 
-        // Check Civilian Agents (Generic)
-        if (agents) {
-          agents.forEach(agent => {
-            if (agent.isDead || agent.role !== 'civilian') return;
-            const agentPos = agent.wrapper ? agent.wrapper.position : agent.mesh.position;
-            const d = this.wrapper.position.distanceTo(agentPos);
-            if (d < minDist) {
-              target = agent;
-              minDist = d;
+          if (player) {
+            const playerPos = getTargetPos(player);
+            if (playerPos) {
+              const d = this.wrapper.position.distanceTo(playerPos);
+              if (d < bestDist) {
+                best = player;
+                bestDist = d;
+              }
             }
-          });
+          }
+
+          if (agents) {
+            agents.forEach(agent => {
+              if (agent.isDead || agent.role !== 'civilian') return;
+              const p = getTargetPos(agent);
+              if (!p) return;
+              const d = this.wrapper.position.distanceTo(p);
+              if (d < bestDist) {
+                best = agent;
+                bestDist = d;
+              }
+            });
+          }
+
+          this.currentTarget = best;
+          this.retargetTimer = AlienConfig.retargetIntervalMin +
+            Math.random() * (AlienConfig.retargetIntervalMax - AlienConfig.retargetIntervalMin);
         }
+
+        const target = this.currentTarget;
+        const targetPosNow = getTargetPos(target);
+        const minDist = targetPosNow ? this.wrapper.position.distanceTo(targetPosNow) : Infinity;
 
         // Only update direction if NOT attacking
         if (target && this.velocity.lengthSq() < 0.5 && this.attackTimer <= 0) { // Grounded and not attacking
@@ -1417,7 +1484,6 @@
           jump: false, sprint: false,
           punchHeld: false, punchReleased: false
         };
-        this.lastJumpPressTime = 0;
         this.triggerFastFall = false;
 
         // Camera rotation (Pitch/Yaw relative to Wrapper)
@@ -1499,14 +1565,12 @@
           case 'KeyA': this.keys.left = true; break;
           case 'KeyD': this.keys.right = true; break;
           case 'Space':
-            const now = performance.now();
-            if (!this.onGround && now - this.lastJumpPressTime < 300) {
+            if (!this.onGround) {
               this.triggerFastFall = true;
-              this.jumpBuffer = 0; // Don't buffer jump if fast falling
+              this.jumpBuffer = 0; // Don't buffer jump while fast falling
             } else {
               this.jumpBuffer = 0.2; // Buffer 200ms
             }
-            this.lastJumpPressTime = now;
             this.keys.jump = true; // Keep for other logic if needed
             break;
           case 'ShiftLeft': this.keys.sprint = true; break;
@@ -1650,7 +1714,7 @@
 
         // Fast Fall
         if (this.triggerFastFall && !this.onGround) {
-          this.velocity.addScaledVector(gravityDir, 30.0); // Boost down
+          this.velocity.addScaledVector(gravityDir, 30.0 * this.jumpMultiplier); // Jump強化に連動して急速降下も強化
           this.triggerFastFall = false;
         }
 
@@ -2295,10 +2359,21 @@
         // Velocity towards planet center
         const dir = this.mesh.position.clone().normalize().negate();
         const dirJitter = options.dirJitter ?? MeteorConfig.dirJitter;
-        dir.x += (Math.random() - 0.5) * dirJitter;
-        dir.y += (Math.random() - 0.5) * dirJitter;
-        dir.z += (Math.random() - 0.5) * dirJitter;
-        dir.normalize();
+        const spawnDist = this.mesh.position.length();
+        const hitRadius = Config.planetRadius + this.radius;
+        // Maximum aim error angle that still intersects the planet sphere.
+        const maxHitAngle = Math.asin(THREE.MathUtils.clamp(hitRadius / Math.max(1e-6, spawnDist), 0, 1));
+        const jitterAngleMax = Math.max(0.0, Math.min(dirJitter, maxHitAngle * 0.92));
+        if (jitterAngleMax > 1e-4) {
+          const ref = Math.abs(dir.y) < 0.95 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+          const tangentX = new THREE.Vector3().crossVectors(dir, ref).normalize();
+          const tangentY = new THREE.Vector3().crossVectors(tangentX, dir).normalize();
+          const a = Math.random() * Math.PI * 2;
+          const r = Math.sqrt(Math.random()) * jitterAngleMax;
+          dir.addScaledVector(tangentX, Math.cos(a) * r);
+          dir.addScaledVector(tangentY, Math.sin(a) * r);
+          dir.normalize();
+        }
 
         const speedMin = options.speedMin ?? MeteorConfig.speedMin;
         const speedMax = options.speedMax ?? MeteorConfig.speedMax;
@@ -2313,12 +2388,15 @@
         this.isDead = false;
         this.isDeflected = false;
         this.deathReason = null;
+        this.deflectedAge = 0;
+        this.warningShown = false;
       }
 
       takeHit(dir, force) {
         const v = dir.clone().normalize().multiplyScalar(force);
         this.velocity.copy(v);
         this.isDeflected = true;
+        this.deflectedAge = 0;
       }
 
       setLightEnabled(enabled) {
@@ -2351,6 +2429,16 @@
 
         if (this.coreShader) {
           this.coreShader.uniforms.meteorTime.value = this.visualTime;
+        }
+
+        if (this.isDeflected) {
+          this.deflectedAge += delta;
+          const centerDist = this.mesh.position.length();
+          if (this.deflectedAge >= MeteorConfig.deflectedLifetime || centerDist >= MeteorConfig.deflectedMaxDistance) {
+            this.isDead = true;
+            this.deathReason = 'deflected';
+            return;
+          }
         }
 
         // Normalize current speed: used as a shared driver for effect intensity.
@@ -2445,7 +2533,6 @@
         }
 
         // Ground impact when the meteor surface reaches the planet surface.
-        // Using center-only check causes huge meteors to die by NPC hits first.
         if (this.mesh.position.length() <= Config.planetRadius + this.radius) {
           this.isDead = true;
           this.deathReason = 'ground';
@@ -3403,6 +3490,11 @@
         this.score = 0;
         this.highScore = this.loadHighScore();
         this.lastRenderedScore = -1;
+        this.gameElapsed = 0;
+        this.difficultyHistory = [];
+        this.difficultySampleAcc = 0;
+        this.difficultyChartCanvas = document.getElementById('difficulty-chart');
+        this.difficultyChartCtx = this.difficultyChartCanvas ? this.difficultyChartCanvas.getContext('2d') : null;
         this.damageVignette = 0;
         this.damageVignetteEl = document.getElementById('damage-vignette');
 
@@ -4479,6 +4571,29 @@
           const civCount = this.agents.filter(a => a.role === 'civilian').length;
           const civEl = document.getElementById('npc-count-value');
           if (civEl) civEl.textContent = String(civCount).padStart(3, '0');
+          const meteorEl = document.getElementById('meteor-count');
+          if (meteorEl) {
+            const meteorCount = this.meteors ? this.meteors.filter(m => !m.isDead).length : 0;
+            meteorEl.textContent = `隕石: ${meteorCount}`;
+          }
+          if (this.player) {
+            const hpEl = document.getElementById('dbg-player-hp');
+            const moveEl = document.getElementById('dbg-player-move');
+            const jumpEl = document.getElementById('dbg-player-jump');
+            const punchEl = document.getElementById('dbg-player-punch');
+            const reachEl = document.getElementById('dbg-player-reach');
+            const chargeEl = document.getElementById('dbg-player-charge');
+            if (hpEl) hpEl.textContent = `HP: ${Math.ceil(this.player.hp)} / ${Math.ceil(this.player.maxHp)}`;
+            if (moveEl) {
+              const run = Config.playerSpeed * this.moveSpeedMultiplier;
+              const sprint = Config.playerSpeed * Config.sprintMultiplier * this.moveSpeedMultiplier;
+              moveEl.textContent = `MOVE: ${run.toFixed(2)} (SPR ${sprint.toFixed(2)})`;
+            }
+            if (jumpEl) jumpEl.textContent = `JUMP: ${(Config.jumpForce * this.jumpPowerMultiplier).toFixed(2)}`;
+            if (punchEl) punchEl.textContent = `PUNCH: x${this.punchPowerMultiplier.toFixed(2)}`;
+            if (reachEl) reachEl.textContent = `REACH: x${this.punchReachMultiplier.toFixed(2)}`;
+            if (chargeEl) chargeEl.textContent = `CHARGE: x${this.punchChargeRateMultiplier.toFixed(2)}`;
+          }
           this.frames = 0; this.lastTime = t;
         }
       }
@@ -4506,10 +4621,100 @@
         }
       }
 
+      updateDifficultyGraph(delta, spawnPerSec, speedScale) {
+        if (!this.difficultyChartCtx || !this.difficultyChartCanvas) return;
+        this.difficultySampleAcc += delta;
+        if (this.difficultySampleAcc >= 0.5) {
+          this.difficultySampleAcc = 0;
+          this.difficultyHistory.push({
+            t: this.gameElapsed,
+            spawn: spawnPerSec,
+            speed: speedScale
+          });
+          const historyWindowSec = 120;
+          while (this.difficultyHistory.length > 2 && (this.gameElapsed - this.difficultyHistory[0].t) > historyWindowSec) {
+            this.difficultyHistory.shift();
+          }
+        }
+
+        const ctx = this.difficultyChartCtx;
+        const c = this.difficultyChartCanvas;
+        const w = c.width;
+        const h = c.height;
+        ctx.clearRect(0, 0, w, h);
+
+        const padL = 26;
+        const padR = 18;
+        const padT = 16;
+        const padB = 18;
+        const gw = w - padL - padR;
+        const gh = h - padT - padB;
+
+        ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(padL, padT, gw, gh);
+
+        const spawnVals = this.difficultyHistory.map(p => p.spawn);
+        const speedVals = this.difficultyHistory.map(p => p.speed);
+        const minSpawn = Math.min(MeteorConfig.spawnPerSecBase, ...(spawnVals.length ? spawnVals : [MeteorConfig.spawnPerSecBase]));
+        const maxSpawn = Math.max(minSpawn + 0.05, ...(spawnVals.length ? spawnVals : [MeteorConfig.spawnPerSecBase]));
+        const minS = Math.min(1.0, ...(speedVals.length ? speedVals : [1.0]));
+        const maxS = Math.max(minS + 0.05, ...(speedVals.length ? speedVals : [1.0]));
+        const t0 = Math.max(0, this.gameElapsed - 120);
+        const t1 = Math.max(t0 + 1, this.gameElapsed);
+
+        const xOf = (t) => padL + ((t - t0) / (t1 - t0)) * gw;
+        const ySpawn = (v) => padT + (1.0 - (v - minSpawn) / Math.max(0.001, maxSpawn - minSpawn)) * gh;
+        const ySpeed = (v) => padT + (1.0 - (v - minS) / Math.max(0.001, maxS - minS)) * gh;
+
+        ctx.strokeStyle = '#6ec7ff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i < this.difficultyHistory.length; i++) {
+          const p = this.difficultyHistory[i];
+          if (p.t < t0) continue;
+          const x = xOf(p.t);
+          const y = ySpawn(p.spawn);
+          if (!started) { ctx.moveTo(x, y); started = true; }
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ffb257';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        started = false;
+        for (let i = 0; i < this.difficultyHistory.length; i++) {
+          const p = this.difficultyHistory[i];
+          if (p.t < t0) continue;
+          const x = xOf(p.t);
+          const y = ySpeed(p.speed);
+          if (!started) { ctx.moveTo(x, y); started = true; }
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(220,230,255,0.85)';
+        ctx.font = '10px Courier New, monospace';
+        ctx.fillText(`${maxSpawn.toFixed(2)}/s`, 2, padT + 3);
+        ctx.fillText(`${minSpawn.toFixed(2)}/s`, 2, padT + gh + 3);
+        // Right axis is SPEED: top=max, bottom=min.
+        ctx.fillText(`x${maxS.toFixed(2)}`, w - 34, padT + 3);
+        ctx.fillText(`x${minS.toFixed(1)}`, w - 28, padT + gh + 3);
+        // Axis labels above each vertical axis.
+        ctx.textAlign = 'left';
+        ctx.fillText('SPAWN/s', 2, 8);
+        ctx.textAlign = 'right';
+        ctx.fillText('SPEED', w - 2, 8);
+        ctx.textAlign = 'left';
+      }
+
       animate() {
         requestAnimationFrame(() => this.animate());
         const delta = this.clock.getDelta();
         const time = this.clock.getElapsedTime();
+        this.gameElapsed += delta;
         this.updateFPS();
 
         // Update Sun/Sky
@@ -4555,12 +4760,15 @@
         this.updateScoreHud();
         // Update agents
         this.agents.forEach(agent => agent.update(delta, this.camera, this.player, this.agents));
+        this.trySpawnCivilianFromHouses(delta);
 
         // Cleanup Dead Agents (Unified)
         for (let i = this.agents.length - 1; i >= 0; i--) {
           if (this.agents[i].isDead) {
             const agent = this.agents[i];
-            if (agent.role === 'enemy') this.addScore(ScoreConfig.enemyDefeat);
+            if (agent.role === 'enemy') {
+              this.processEnemyDefeatRewards(agent);
+            }
             this.agents.splice(i, 1);
             // Also remove from objects array if present
             const objIdx = this.objects.indexOf(agent);
@@ -4589,29 +4797,50 @@
         if (this.meteorTimer === undefined) this.meteorTimer = 0;
         this.meteorTimer += delta;
         this.bigMeteorTimer += delta;
+        const sawPhase = (this.gameElapsed % MeteorConfig.spawnPerSecSawPeriod) / Math.max(0.01, MeteorConfig.spawnPerSecSawPeriod);
+        // Base trend rises linearly over time; sawtooth adds periodic rise then sudden drop.
+        const normalSpawnPerSec = Math.max(
+          0.01,
+          MeteorConfig.spawnPerSecBase +
+          this.gameElapsed * MeteorConfig.spawnPerSecLinearGainPerSec +
+          sawPhase * MeteorConfig.spawnPerSecSawAmplitude
+        );
+        const normalSpeedScale = 1.0 + this.gameElapsed * MeteorConfig.speedScaleGainPerSec;
+        const bigSpeedScale = 1.0 + this.gameElapsed * MeteorConfig.bigSpeedScaleGainPerSec;
+        const maxActiveNormal = Math.max(
+          MeteorConfig.maxActiveNormalBase,
+          Math.floor(MeteorConfig.maxActiveNormalBase + this.gameElapsed * MeteorConfig.maxActiveNormalGainPerSec)
+        );
+        this.updateDifficultyGraph(delta, normalSpawnPerSec, normalSpeedScale);
 
-        if (this.meteorTimer > MeteorConfig.spawnInterval) {
-          this.meteorTimer = 0;
+        // Probabilistic spawn with spawn-rate (meteors/sec) in expectation.
+        // Use Poisson-style frame probability for FPS-independent behavior.
+        const activeNormal = this.meteors.filter(m => !m.isDead && !m.isHuge).length;
+        if (activeNormal < maxActiveNormal) {
+          const spawnRate = normalSpawnPerSec; // meteors / sec
+          const spawnChanceThisFrame = 1.0 - Math.exp(-spawnRate * delta);
+          if (Math.random() < spawnChanceThisFrame) {
+            const spawnRadius = Config.planetRadius + MeteorConfig.normalSpawnRadiusOffset;
+            const theta = Math.random() * Math.PI * 2;
+            const phi = Math.acos(2 * Math.random() - 1);
 
-          // Random Point on Sphere Shell
-          const spawnRadius = Config.planetRadius + MeteorConfig.spawnRadiusOffset;
-          const theta = Math.random() * Math.PI * 2;
-          const phi = Math.acos(2 * Math.random() - 1);
+            const spawnPos = new THREE.Vector3(
+              spawnRadius * Math.sin(phi) * Math.cos(theta),
+              spawnRadius * Math.sin(phi) * Math.sin(theta),
+              spawnRadius * Math.cos(phi)
+            );
 
-          const spawnPos = new THREE.Vector3(
-            spawnRadius * Math.sin(phi) * Math.cos(theta),
-            spawnRadius * Math.sin(phi) * Math.sin(theta),
-            spawnRadius * Math.cos(phi)
-          );
-
-          this.meteors.push(new Meteor(this.scene, spawnPos, {
-            enableLight: false
-          }));
+            this.meteors.push(new Meteor(this.scene, spawnPos, {
+              speedMin: MeteorConfig.speedMin * normalSpeedScale,
+              speedMax: MeteorConfig.speedMax * normalSpeedScale,
+              enableLight: false
+            }));
+          }
         }
 
         if (this.bigMeteorTimer > MeteorConfig.bigSpawnInterval) {
           this.bigMeteorTimer = 0;
-          const spawnRadius = Config.planetRadius + MeteorConfig.spawnRadiusOffset + 40;
+          const spawnRadius = Config.planetRadius + MeteorConfig.hugeSpawnRadiusOffset;
           const theta = Math.random() * Math.PI * 2;
           const phi = Math.acos(2 * Math.random() - 1);
           const spawnPos = new THREE.Vector3(
@@ -4626,13 +4855,11 @@
             trailLength: MeteorConfig.bigTrailLength,
             trailOpacity: MeteorConfig.bigTrailOpacity,
             dirJitter: MeteorConfig.bigDirJitter,
-            speedMin: MeteorConfig.bigSpeedMin,
-            speedMax: MeteorConfig.bigSpeedMax,
+            speedMin: MeteorConfig.bigSpeedMin * bigSpeedScale,
+            speedMax: MeteorConfig.bigSpeedMax * bigSpeedScale,
             coreColor: MeteorConfig.bigCoreBaseColor,
             enableLight: false
           }));
-          this.showSpecialWarning(MeteorConfig.bigWarningText, MeteorConfig.bigWarningDuration);
-          this.addMessage("巨大隕石を検知！", "warning");
         }
 
         this.updateMeteorLightsByDistance();
@@ -4641,6 +4868,14 @@
         for (let i = this.meteors.length - 1; i >= 0; i--) {
           const m = this.meteors[i];
           m.update(delta, (x, z) => this.player.getGroundHeight(x, z));
+          if (!m.isDead && m.isHuge && !m.warningShown && this.player && this.player.wrapper) {
+            const dToPlayer = m.mesh.position.distanceTo(this.player.wrapper.position);
+            if (dToPlayer <= MeteorConfig.hugeWarningDistanceToPlayer) {
+              m.warningShown = true;
+              this.showSpecialWarning(MeteorConfig.bigWarningText, MeteorConfig.bigWarningDuration);
+              this.addMessage("巨大隕石を検知！", "warning");
+            }
+          }
 
 
           if (!m.isDeflected && !m.isDead) {
@@ -4737,6 +4972,11 @@
           }
 
           if (m.isDead) {
+            if (m.deathReason === 'deflected') {
+              m.dispose();
+              this.meteors.splice(i, 1);
+              continue;
+            }
             // Trigger explosion at meteor position
             const explosion = new Explosion(this.scene, m.mesh.position.clone(), {
               scale: m.isHuge ? ExplosionConfig.hugeScale : 1.0
@@ -5017,6 +5257,7 @@
                 if (isMaxCharge && isEnemy && agent.launchKill) {
                   agent.takeKnockback(punchDir, PunchConfig.maxChargeEnemyLaunchForce);
                   agent.launchKill(PunchConfig.maxChargeEnemyVanishDelay);
+                  this.processEnemyDefeatRewards(agent);
                 } else {
                   agent.takeKnockback(punchDir, 15 * power);
                   if (isEnemy && agent.takeDamage) agent.takeDamage(25 * power);
@@ -5440,13 +5681,107 @@
         this.items.push(item);
       }
 
+      trySpawnRescueItem(enemyPos) {
+        if (!enemyPos) return;
+        if (Math.random() > RescueConfig.itemDropChanceOnRescueKill) return;
+        const type = this.getRandomItemType();
+        const up = enemyPos.clone().normalize();
+        const dropPos = enemyPos.clone().addScaledVector(up, 1.4 + Math.random() * 0.8);
+        const item = new DroppedItem(this.scene, dropPos, type);
+        this.items.push(item);
+        this.addMessage("救援報酬: アイテムドロップ", "item");
+      }
+
+      processEnemyDefeatRewards(enemy) {
+        if (!enemy || enemy.role !== 'enemy') return;
+        if (enemy.defeatRewarded) return;
+        enemy.defeatRewarded = true;
+
+        this.addScore(ScoreConfig.enemyDefeat);
+
+        const t = enemy.currentTarget;
+        if (t && t.role === 'civilian' && !t.isDead) {
+          const targetPos = t.wrapper ? t.wrapper.position : (t.mesh ? t.mesh.position : null);
+          const playerPos = (this.player && this.player.wrapper) ? this.player.wrapper.position : null;
+          const isPlayerNearby = !!(targetPos && playerPos &&
+            targetPos.distanceTo(playerPos) <= RescueConfig.playerAssistRange);
+          if (!isPlayerNearby) return;
+
+          if (t.say) {
+            const thanks = ["助かった！", "ありがとう！", "救援感謝！", "助けてくれてありがとう！"];
+            const line = thanks[(Math.random() * thanks.length) | 0];
+            t.say(line);
+          }
+          if (targetPos) {
+            const up = targetPos.clone().normalize();
+            const tangentA = Math.abs(up.y) < 0.95 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+            const tangentX = new THREE.Vector3().crossVectors(up, tangentA).normalize();
+            const tangentZ = new THREE.Vector3().crossVectors(up, tangentX).normalize();
+            const ang = Math.random() * Math.PI * 2;
+            const dist = 0.8 + Math.random() * 1.6;
+            const dropPos = targetPos.clone()
+              .addScaledVector(tangentX, Math.cos(ang) * dist)
+              .addScaledVector(tangentZ, Math.sin(ang) * dist)
+              .addScaledVector(up, 0.9)
+              .normalize()
+              .multiplyScalar(Config.planetRadius + 0.9);
+            this.trySpawnRescueItem(dropPos);
+          }
+        }
+      }
+
+      trySpawnCivilianFromHouses(delta) {
+        const livingHouses = this.objects.filter((o) => o instanceof Building && !o.isDestroyed);
+        if (livingHouses.length === 0) return;
+        let civilianCount = this.agents.filter((a) => a.role === 'civilian' && !a.isDead).length;
+        if (civilianCount >= NPCConfig.maxCiviliansFromHouses) return;
+
+        const pPerHouse = 1.0 - Math.exp(-NPCConfig.houseSpawnRatePerSec * delta);
+        for (let i = 0; i < livingHouses.length; i++) {
+          if (civilianCount >= NPCConfig.maxCiviliansFromHouses) break;
+          if (Math.random() >= pPerHouse) continue;
+
+          const src = livingHouses[i];
+          const base = src.mesh ? src.mesh.position.clone() : src.position.clone();
+          const up = base.clone().normalize();
+          // Spawn near the building front so it looks like NPC comes out of the house.
+          const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(src.mesh.quaternion).normalize();
+          const side = new THREE.Vector3().crossVectors(up, forward).normalize();
+          const frontDist = BuildingConfig.depth * 0.52 + Math.random() * 0.8;
+          const sideJitter = (Math.random() - 0.5) * BuildingConfig.width * 0.35;
+          const spawnPos = base.clone()
+            .addScaledVector(forward, frontDist)
+            .addScaledVector(side, sideJitter)
+            .normalize()
+            .multiplyScalar(Config.planetRadius);
+
+          const npc = new NPC(this.scene, spawnPos);
+          this.agents.push(npc);
+          this.objects.push(npc);
+          civilianCount++;
+          this.addMessage(`${npc.name}が家から出てきた`, "npc");
+        }
+      }
+
       recalculatePowerupMultipliers() {
         const getType = (id) => ItemTypeConfig.find((t) => t.id === id);
+        const evaluateMultiplier = (type, stack) => {
+          if (!type || stack <= 0) return 1.0;
+          const mode = String(type.growthType || 'linear').toLowerCase();
+          const coef = Number.isFinite(type.growthCoef) ? type.growthCoef : 0.0;
+          const powExp = Number.isFinite(type.growthPow) ? type.growthPow : 2.0;
+          let bonus = 0.0;
+          if (mode === 'sqrt') bonus = coef * Math.sqrt(stack);
+          else if (mode === 'pow') bonus = coef * Math.pow(stack, powExp);
+          else bonus = coef * stack; // linear
+          const maxMul = Number.isFinite(type.maxMultiplier) ? type.maxMultiplier : 1.0;
+          return Math.min(maxMul, 1.0 + Math.max(0.0, bonus));
+        };
         const calc = (id) => {
           const t = getType(id);
           if (!t) return 1.0;
           const stack = this.powerupStacks[id] || 0;
-          return Math.min(t.maxMultiplier, 1.0 + stack * t.stackStep);
+          return evaluateMultiplier(t, stack);
         };
         this.punchPowerMultiplier = calc('power');
         this.punchReachMultiplier = calc('reach');
@@ -5458,13 +5793,26 @@
       applyItemEffect(type) {
         if (!type || !type.id) return;
         const id = type.id;
-        const maxStack = Math.max(0, Math.floor(((type.maxMultiplier || 1.0) - 1.0) / (type.stackStep || 1)));
+        const mode = String(type.growthType || 'linear').toLowerCase();
+        const coef = Number.isFinite(type.growthCoef) ? type.growthCoef : 0.0;
+        const powExp = Number.isFinite(type.growthPow) ? type.growthPow : 2.0;
+        const maxMul = Number.isFinite(type.maxMultiplier) ? type.maxMultiplier : 1.0;
+        const evalMul = (stack) => {
+          let bonus = 0.0;
+          if (mode === 'sqrt') bonus = coef * Math.sqrt(stack);
+          else if (mode === 'pow') bonus = coef * Math.pow(stack, powExp);
+          else bonus = coef * stack;
+          return 1.0 + Math.max(0.0, bonus);
+        };
+        let maxStack = 0;
+        if (coef > 0 && maxMul > 1.0) {
+          while (maxStack < 999 && evalMul(maxStack) < maxMul) maxStack++;
+        }
         this.powerupStacks[id] = Math.min(maxStack, (this.powerupStacks[id] || 0) + 1);
         this.recalculatePowerupMultipliers();
         this.addScore(ScoreConfig.itemPickup);
 
         this.addMessage(`アイテム取得: ${type.name}`, "item");
-        if (type.message) this.addMessage(type.message, "item");
       }
 
       updatePowerupHud() {
