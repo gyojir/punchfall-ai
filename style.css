@@ -27,6 +27,18 @@ canvas {
     transition: opacity 0.3s ease;
 }
 
+#damage-vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    background:
+        radial-gradient(circle at center, rgba(255, 20, 10, 0.0) 44%, rgba(255, 32, 16, 0.34) 73%, rgba(255, 32, 16, 0.86) 100%),
+        radial-gradient(circle at center, rgba(255, 90, 50, 0.0) 58%, rgba(255, 90, 50, 0.18) 100%);
+    mix-blend-mode: screen;
+    transition: opacity 0.08s linear;
+}
+
 #controls-panel {
     position: absolute;
     top: 20px;

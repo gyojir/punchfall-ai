@@ -11,6 +11,7 @@
 <body>
   <!-- UI オーバーレイ -->
   <div id="ui-overlay">
+    <div id="damage-vignette"></div>
     <div id="controls-panel">
       <h2>操作方法</h2>
       <ul>
@@ -469,7 +470,8 @@
       radiusNormal: 1.5, // 通常隕石の炎半径
       radiusHuge: 2.5, // 巨大隕石の炎半径
       dpsPlayer: 16, // プレイヤーへの秒間ダメージ
-      dpsAgent: 28 // NPC/エイリアンへの秒間ダメージ
+      dpsAgent: 28, // NPC/エイリアンへの秒間ダメージ
+      tickInterval: 0.45 // 接触時の離散ダメージ間隔（秒）
     };
 
     const ItemConfig = {
@@ -1590,9 +1592,12 @@
         return this.wireframe; // Positioned manually in animate
       }
 
-      takeDamage(amount) {
+      takeDamage(amount, source = null) {
         if (window.game && window.game.isGameOver) return;
         this.hp -= amount;
+        if (window.game && window.game.triggerDamageVignette) {
+          window.game.triggerDamageVignette(1.0);
+        }
         const pct = Math.max(0, (this.hp / this.maxHp) * 100);
         const bar = document.getElementById('player-hp-fill');
         if (bar) bar.style.width = `${pct}%`;
@@ -1600,7 +1605,8 @@
         if (this.hp <= 0) {
           this.hp = 0;
           if (window.game && window.game.showGameOver) {
-            window.game.showGameOver("エイリアンにやられた...");
+            const isFireDamage = source === 'fire' || (source && source.type === 'fire');
+            window.game.showGameOver(isFireDamage ? "炎に焼かれてしまった..." : "エイリアンにやられた...");
           }
         }
       }
@@ -2501,7 +2507,13 @@
 
         // 1. Central flash and fireball core
         const flashGeo = new THREE.SphereGeometry(ExplosionConfig.flashRadius * this.scale, ExplosionConfig.flashSegments, ExplosionConfig.flashSegments);
-        const flashMat = new THREE.MeshBasicMaterial({ color: 0xffffcc, transparent: true, opacity: 1.0, blending: THREE.AdditiveBlending });
+        const flashMat = new THREE.MeshBasicMaterial({
+          color: 0xffffcc,
+          transparent: true,
+          opacity: 1.0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
         this.flash = new THREE.Mesh(flashGeo, flashMat);
         this.flash.position.copy(position);
         this.flash.layers.enable(1);
@@ -2512,7 +2524,8 @@
           color: 0xff8a2f,
           transparent: true,
           opacity: 0.92,
-          blending: THREE.AdditiveBlending
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
         });
         this.fireball = new THREE.Mesh(fireballGeo, fireballMat);
         this.fireball.position.copy(position);
@@ -2550,7 +2563,11 @@
 
         for (let i = 0; i < particleCount; i++) {
           const color = colors[Math.floor(Math.random() * colors.length)];
-          const mat = new THREE.MeshBasicMaterial({ color: color });
+          const mat = new THREE.MeshBasicMaterial({
+            color: color,
+            transparent: true,
+            depthWrite: false
+          });
           const mesh = new THREE.Mesh(geometry, mat);
           mesh.position.copy(position);
 
@@ -2699,6 +2716,8 @@
         this.radius = Math.min(options.radius ?? ImpactFireConfig.radiusNormal, 6);
         this.isDead = false;
         this.time = 0;
+        this.playerContactUntil = 0;
+        this.agentContactUntil = new WeakMap();
 
         // --- fire simulation grid (match gemini_fire.html reference) ---
         this.FW = 80;
@@ -2892,24 +2911,42 @@
 
       applyDamage(delta, player, agents) {
         if (this.isDead) return;
+        const now = performance.now() * 0.001;
+        const interval = Math.max(0.05, ImpactFireConfig.tickInterval);
+        const playerTickDamage = ImpactFireConfig.dpsPlayer * interval;
+        const agentTickDamage = ImpactFireConfig.dpsAgent * interval;
         const center = this.position;
         const r = this.radius;
+
         if (player && player.wrapper) {
           const d = center.distanceTo(player.wrapper.position);
           if (d < r && player.takeDamage) {
             const f = 1.0 - THREE.MathUtils.clamp(d / r, 0, 1);
-            player.takeDamage(ImpactFireConfig.dpsPlayer * (0.35 + 0.65 * f) * delta);
+            if (now >= this.playerContactUntil) {
+              player.takeDamage(playerTickDamage * (0.35 + 0.65 * f), 'fire');
+              this.playerContactUntil = now + interval;
+            }
+          } else {
+            this.playerContactUntil = 0;
           }
         }
+
         if (agents) {
           for (let i = 0; i < agents.length; i++) {
             const a = agents[i];
             if (!a || a.isDead || !a.takeDamage) continue;
             const p = a.wrapper ? a.wrapper.position : a.mesh.position;
             const d = center.distanceTo(p);
-            if (d >= r) continue;
+            if (d >= r) {
+              this.agentContactUntil.delete(a);
+              continue;
+            }
             const f = 1.0 - THREE.MathUtils.clamp(d / r, 0, 1);
-            a.takeDamage(ImpactFireConfig.dpsAgent * (0.35 + 0.65 * f) * delta);
+            const nextTick = this.agentContactUntil.get(a) ?? 0;
+            if (now >= nextTick) {
+              a.takeDamage(agentTickDamage * (0.35 + 0.65 * f));
+              this.agentContactUntil.set(a, now + interval);
+            }
           }
         }
       }
@@ -3366,6 +3403,8 @@
         this.score = 0;
         this.highScore = this.loadHighScore();
         this.lastRenderedScore = -1;
+        this.damageVignette = 0;
+        this.damageVignetteEl = document.getElementById('damage-vignette');
 
         // Power-up multipliers
         this.punchPowerMultiplier = 1.0;
@@ -3432,6 +3471,11 @@
       addScore(amount) {
         if (!Number.isFinite(amount) || amount === 0) return;
         this.score = Math.max(0, this.score + amount);
+      }
+
+      triggerDamageVignette(strength = 1.0) {
+        const add = THREE.MathUtils.clamp(strength, 0, 1) * 1.0;
+        this.damageVignette = Math.min(1.0, Math.max(this.damageVignette, add));
       }
 
       updateScoreHud() {
@@ -5133,6 +5177,10 @@
         } else {
           document.getElementById('ui-overlay').style.opacity = '1';
         }
+        if (this.damageVignette > 0) {
+          this.damageVignette = Math.max(0, this.damageVignette - delta * 1.45);
+        }
+        if (this.damageVignetteEl) this.damageVignetteEl.style.opacity = (this.damageVignette * 1.0).toFixed(3);
 
         // Render with selective bloom (sun only)
         this.renderer.setScissorTest(false);
