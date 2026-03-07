@@ -16,9 +16,9 @@
       <h2>操作方法</h2>
       <ul>
         <li><strong>W/A/S/D</strong> - 移動</li>
-        <li><strong>スペース</strong> - ジャンプ/降下</li>
         <li><strong>Shift</strong> - ダッシュ</li>
-        <li><strong>左クリック</strong> - パンチ</li>
+        <li><strong>スペース</strong> - ジャンプ/降下</li>
+        <li><strong>左クリック</strong> - チャージパンチ</li>
         <li><strong>マウス</strong> - カメラ回転</li>
         <li><strong>ESC</strong> - カーソル解除</li>
       </ul>
@@ -116,7 +116,7 @@
       <p>全ての住民が失われました...</p>
       <div class="gameover-scoreline">SCORE: <span id="gameover-score">0</span></div>
       <div id="gameover-newhigh" class="gameover-scoreline high" style="display: none;">NEW RECORD!</div>
-      <button onclick="location.reload()">リトライ</button>
+      <button id="retry-button" type="button">リトライ</button>
     </div>
   </div>
 
@@ -260,7 +260,11 @@
       doorColor: 0x442200, // ドア色
       doorZOffset: 0.01, // ドアのZオフセット
       groundEmbed: 0.25, // 見た目メッシュを地面へ沈める量
-      colliderDownPad: 0.9 // コライダーを地面側へ拡張する量（潜り込み防止）
+      colliderDownPad: 0.9, // コライダーを地面側へ拡張する量（潜り込み防止）
+      rubbleCount: 20, // 破壊後に生成する瓦礫ピース数
+      rubbleScatter: 2.2, // 瓦礫の散らばり半径
+      rubbleHeightMin: 0.14, // 瓦礫の最小高さ
+      rubbleHeightMax: 0.75 // 瓦礫の最大高さ
     };
 
     const NPCConfig = {
@@ -324,7 +328,9 @@
 
     const StarsConfig = {
       count: 8000, // 星の数
-      radiusMultiplier: 12.0, // 星の半径倍率
+      radiusMultiplier: 16.0, // 星の基準半径倍率（以前より遠く）
+      radiusJitterMultiplier: 1.2, // 半径ばらつき倍率（0で固定距離）
+      radiusFarBias: 1.6, // 1より大きいほど遠い側に分布を寄せる
       color: 0xffffff, // 星の色
       size: 1.8, // 星のサイズ
       opacity: 1.0, // 星の透明度
@@ -501,9 +507,10 @@
     const ScoreConfig = {
       meteorPunch: 100, // 隕石パンチ成功
       itemPickup: 10, // アイテム取得
-      enemyDefeat: 50, // 敵撃破
+      enemyDefeat: 20, // 敵撃破
       meteorLaunchedAlienIntercept: 500, // 吹っ飛び中エイリアンを隕石に当てた高得点
-      highScoreStorageKey: 'openworld_high_score'
+      meteorDeflectedMeteorIntercept: 1000, // 吹っ飛ばした隕石を別隕石に当てた高得点
+      highScoreStorageKey: 'punchfall_high_score'
     };
 
     const ImpactFireConfig = {
@@ -2100,6 +2107,7 @@
         this.walls = walls;
         this.roof = roof;
         this.door = door;
+        this.rubbleGroup = null;
         this.isDestroyed = false;
       }
 
@@ -2108,17 +2116,58 @@
         this.isDestroyed = true;
         this.collider = null;
 
-        // Collapse look: hide roof/door and squash/tilt walls.
+        // Replace intact house mesh with chunked rubble pile.
         if (this.roof) this.roof.visible = false;
         if (this.door) this.door.visible = false;
-        if (this.walls) {
-          this.walls.scale.set(1.0, 0.35, 1.0);
-          this.walls.rotation.z = (Math.random() - 0.5) * 0.35;
-          this.walls.position.y *= 0.35;
-          if (this.walls.material && this.walls.material.color) {
-            this.walls.material.color.multiplyScalar(0.52);
-          }
+        if (this.walls) this.walls.visible = false;
+        if (this.rubbleGroup) return;
+
+        const rubble = new THREE.Group();
+        const wallMat = new THREE.MeshStandardMaterial({ color: 0x8a735d, roughness: 0.95, metalness: 0.02 });
+        const roofMat = new THREE.MeshStandardMaterial({ color: 0x5f2f2f, roughness: 0.88, metalness: 0.03 });
+        const woodMat = new THREE.MeshStandardMaterial({ color: 0x4f311d, roughness: 0.92, metalness: 0.01 });
+        const mats = [wallMat, wallMat, wallMat, roofMat, roofMat, woodMat];
+
+        for (let i = 0; i < BuildingConfig.rubbleCount; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const r = Math.sqrt(Math.random()) * BuildingConfig.rubbleScatter;
+          const sizeX = 0.25 + Math.random() * 0.9;
+          const sizeY = BuildingConfig.rubbleHeightMin + Math.random() * (BuildingConfig.rubbleHeightMax - BuildingConfig.rubbleHeightMin);
+          const sizeZ = 0.25 + Math.random() * 0.9;
+          const geo = new THREE.BoxGeometry(sizeX, sizeY, sizeZ);
+          const mat = mats[(Math.random() * mats.length) | 0];
+          const chunk = new THREE.Mesh(geo, mat);
+          chunk.position.set(
+            Math.cos(ang) * r,
+            sizeY * 0.5 + (Math.random() * 0.12),
+            Math.sin(ang) * r
+          );
+          chunk.rotation.set(
+            (Math.random() - 0.5) * 0.55,
+            Math.random() * Math.PI * 2,
+            (Math.random() - 0.5) * 0.55
+          );
+          chunk.castShadow = true;
+          chunk.receiveShadow = true;
+          rubble.add(chunk);
         }
+
+        // Long broken beams to avoid "just cubes" look.
+        for (let i = 0; i < 5; i++) {
+          const beamLen = 1.1 + Math.random() * 1.5;
+          const beamGeo = new THREE.BoxGeometry(beamLen, 0.16 + Math.random() * 0.1, 0.18 + Math.random() * 0.14);
+          const beam = new THREE.Mesh(beamGeo, woodMat);
+          const ang = Math.random() * Math.PI * 2;
+          const r = Math.random() * (BuildingConfig.rubbleScatter * 0.8);
+          beam.position.set(Math.cos(ang) * r, 0.25 + Math.random() * 0.25, Math.sin(ang) * r);
+          beam.rotation.set((Math.random() - 0.5) * 0.35, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.35);
+          beam.castShadow = true;
+          beam.receiveShadow = true;
+          rubble.add(beam);
+        }
+
+        this.mesh.add(rubble);
+        this.rubbleGroup = rubble;
       }
     }
 
@@ -3817,15 +3866,21 @@
       }
 
       initHands() {
-        const skinColor = 0xefcaab;
-        const debugBlue = 0x4488ff;
-
         // Helper function to create a hand - avoid duplicate code
-        const createHand = (isLeft, color) => {
+        const createHand = (isLeft) => {
+          const colorOrange = 0xefcaab;
+          const colorBlue = 0x4488ff;
+          const colorDarkBlue = 0x3366cc; 
+          const colorRed = 0xff0000;
+          // const color =  isLeft ? colOrange : colBlue; // デバッグ
+          const color = colorBlue;
+          const palmSideColor = colorDarkBlue; // colorRed; // デバッグ: 手のひら側を赤、甲側を青にしてわかりやすく
+          const palmBackColor = colorBlue;
+
           const mat = new THREE.MeshStandardMaterial({ color: color, roughness: 0.8 });
           // Debug materials: palm side = red, back of hand = blue
-          const palmSideMat = new THREE.MeshStandardMaterial({ color: 0xff0000, roughness: 0.8 });
-          const backSideMat = new THREE.MeshStandardMaterial({ color: 0x0044ff, roughness: 0.8 });
+          const palmSideMat = new THREE.MeshStandardMaterial({ color: palmSideColor, roughness: 0.8 });
+          const backSideMat = new THREE.MeshStandardMaterial({ color: palmBackColor, roughness: 0.8 });
           const hand = new THREE.Group();
           const mirror = isLeft ? -1 : 1;
 
@@ -3904,14 +3959,14 @@
         this.camera.add(this.handsGroup);
 
         // Right hand (blue for debug) - palm faces inward (toward center) and slightly down
-        this.rightHand = createHand(false, debugBlue);
+        this.rightHand = createHand(false);
         this.rightHand.position.copy(HandAnimConfig.rightPos);
         // Rotate: flip palm inward by adding PI to Z rotation
         this.rightHand.rotation.set(HandAnimConfig.rightRot.x, HandAnimConfig.rightRot.y, HandAnimConfig.rightRot.z);
         this.handsGroup.add(this.rightHand);
 
         // Left hand (skin color) - palm faces inward and slightly down
-        this.leftHand = createHand(true, skinColor);
+        this.leftHand = createHand(true);
         this.leftHand.position.copy(HandAnimConfig.leftPos);
         this.leftHand.rotation.set(HandAnimConfig.leftRot.x, HandAnimConfig.leftRot.y, HandAnimConfig.leftRot.z);
         this.handsGroup.add(this.leftHand);
@@ -4049,8 +4104,10 @@
         const starCount = StarsConfig.count;
         const pos = [];
         for (let i = 0; i < starCount; i++) {
-          // Stars far away
-          const r = Config.planetRadius * StarsConfig.radiusMultiplier; // 1000
+          // Stars far away with radial jitter (biased slightly toward farther distances).
+          const t = 1.0 - Math.pow(Math.random(), StarsConfig.radiusFarBias);
+          const rMul = StarsConfig.radiusMultiplier * (1.0 + t * StarsConfig.radiusJitterMultiplier);
+          const r = Config.planetRadius * rMul;
           const theta = Math.random() * Math.PI * 2;
           const phi = Math.acos(2 * Math.random() - 1);
           const x = r * Math.sin(phi) * Math.cos(theta);
@@ -4905,6 +4962,26 @@
             }
           }
 
+          // Deflected meteor intercept: when a punched meteor hits another meteor,
+          // both explode, no alien spawn, and a high score is awarded.
+          if (!m.isDead && m.isDeflected) {
+            for (let k = this.meteors.length - 1; k >= 0; k--) {
+              if (k === i) continue;
+              const other = this.meteors[k];
+              if (!other || other.isDead) continue;
+              const hitDist = (m.radius + other.radius) * 0.92;
+              if (m.mesh.position.distanceTo(other.mesh.position) < hitDist) {
+                m.isDead = true;
+                m.deathReason = 'meteorIntercept';
+                other.isDead = true;
+                other.deathReason = 'meteorIntercept';
+                this.addScore(ScoreConfig.meteorDeflectedMeteorIntercept);
+                this.addMessage("隕石迎撃！高スコア獲得", "score");
+                break;
+              }
+            }
+          }
+
 
           if (!m.isDeflected && !m.isDead) {
             // Collision with world structures (trees/buildings)
@@ -5051,7 +5128,7 @@
 
             const onHugeMassImpact = m.isHuge &&
               (m.deathReason === 'ground' || m.deathReason === 'tree' || m.deathReason === 'building');
-            const suppressAlienSpawn = m.deathReason === 'launchedAlien';
+            const suppressAlienSpawn = m.deathReason === 'launchedAlien' || m.deathReason === 'meteorIntercept';
             if (onHugeMassImpact && !suppressAlienSpawn) {
               this.showSpecialWarning("IMPACT: エイリアン大量発生", MeteorConfig.bigWarningDuration);
               this.addMessage("巨大隕石が地表に衝突！", "danger");
@@ -5418,7 +5495,8 @@
               const curlQuat = new THREE.Quaternion();
               // Thumb adjustment
               const thumbCurl = THREE.MathUtils.lerp(finalCurl * 0.7, fistCurl * 0.8, punchAlpha);
-              curlQuat.setFromAxisAngle(new THREE.Vector3(1, 0, 0), thumbCurl);
+              // Negative angle closes thumb toward palm instead of opening away.
+              curlQuat.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -thumbCurl);
               hand.thumb.quaternion.copy(hand.thumb.userData.baseQuaternion).multiply(curlQuat);
             }
           });
@@ -5740,6 +5818,15 @@
 
         const t = enemy.currentTarget;
         if (t && t.role === 'civilian' && !t.isDead) {
+          // Thank-you/drop is awarded only when this defeat clears all enemies targeting the same civilian.
+          const hasOtherAttackers = this.agents.some((a) =>
+            a !== enemy &&
+            !a.isDead &&
+            a.role === 'enemy' &&
+            a.currentTarget === t
+          );
+          if (hasOtherAttackers) return;
+
           const targetPos = t.wrapper ? t.wrapper.position : (t.mesh ? t.mesh.position : null);
           const playerPos = (this.player && this.player.wrapper) ? this.player.wrapper.position : null;
           const isPlayerNearby = !!(targetPos && playerPos &&
@@ -5966,6 +6053,8 @@
     let gameStarted = false;
     const startScreen = document.getElementById('start-screen');
     const startButton = document.getElementById('start-button');
+    const retryButton = document.getElementById('retry-button');
+    const AUTO_START_RETRY_KEY = 'punchfall_auto_start_retry';
 
     const startGame = () => {
       if (gameStarted) return;
@@ -5984,9 +6073,23 @@
     };
 
     if (startButton) startButton.addEventListener('click', startGame);
+    if (retryButton) {
+      retryButton.addEventListener('click', () => {
+        try { sessionStorage.setItem(AUTO_START_RETRY_KEY, '1'); } catch (e) { }
+        location.reload();
+      });
+    }
     document.addEventListener('keydown', (e) => {
       if (e.code === 'Enter' || e.code === 'Space') startGame();
     });
+
+    // Skip title screen only when reloading via Retry.
+    let autoStartRetry = false;
+    try {
+      autoStartRetry = sessionStorage.getItem(AUTO_START_RETRY_KEY) === '1';
+      if (autoStartRetry) sessionStorage.removeItem(AUTO_START_RETRY_KEY);
+    } catch (e) { }
+    if (autoStartRetry) startGame();
   </script>
 </body>
 
