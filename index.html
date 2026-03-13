@@ -6202,17 +6202,16 @@
         const margin = 50; // Distance from screen edge
         const centerX = screenWidth / 2;
         const centerY = screenHeight / 2;
-        const horizonHalfWidth = Math.min(screenWidth * 0.38, screenHeight * 0.52); // 地平線ラインの左右広がり
-        const horizonBaseY = centerY + screenHeight * 0.08; // 地平線ラインの基準Y
+        const radarCamera = this.debugCamera && this.debugCamera.isActive ? this.debugCamera.camera : this.camera;
         const camPos = new THREE.Vector3();
-        this.camera.getWorldPosition(camPos);
+        radarCamera.getWorldPosition(camPos);
         const planetRadiusForOcclusion = Config.planetRadius + 0.5;
 
         // Build local tangent basis on the spherical world at player's current position.
         const playerPos = this.player.wrapper.position.clone();
         const up = playerPos.clone().normalize(); // Surface normal
         const camForward = new THREE.Vector3();
-        this.camera.getWorldDirection(camForward);
+        radarCamera.getWorldDirection(camForward);
         let tangentForward = camForward.clone().sub(up.clone().multiplyScalar(camForward.dot(up)));
         if (tangentForward.lengthSq() < 1e-6) {
           const arbitrary = Math.abs(up.y) < 0.95 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
@@ -6220,6 +6219,115 @@
         }
         tangentForward.normalize();
         const tangentRight = new THREE.Vector3().crossVectors(tangentForward, up).normalize();
+        const rayHitsPlanetAtNdc = (ndcX, ndcY) => {
+          const sample = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(radarCamera);
+          const dir = sample.sub(camPos).normalize();
+          const closestT = -camPos.dot(dir);
+          if (closestT <= 0) return false;
+          const closestDistSq = camPos.lengthSq() - closestT * closestT;
+          return closestDistSq <= planetRadiusForOcclusion * planetRadiusForOcclusion;
+        };
+
+        const sampleHorizonAtNdcX = (ndcX) => {
+          const topHits = rayHitsPlanetAtNdc(ndcX, 1);
+          const bottomHits = rayHitsPlanetAtNdc(ndcX, -1);
+          if (topHits === bottomHits) return null;
+          let low = -1;
+          let high = 1;
+          for (let i = 0; i < 22; i++) {
+            const mid = (low + high) * 0.5;
+            if (rayHitsPlanetAtNdc(ndcX, mid) === bottomHits) low = mid;
+            else high = mid;
+          }
+          const ndcY = (low + high) * 0.5;
+          return {
+            ndcX,
+            ndcY,
+            screenX: (ndcX + 1) * 0.5 * screenWidth,
+            screenY: (-ndcY + 1) * 0.5 * screenHeight
+          };
+        };
+
+        const horizonSamples = [-0.96, -0.8, -0.64, -0.48, -0.32, -0.16, 0, 0.16, 0.32, 0.48, 0.64, 0.8, 0.96]
+          .map((ndcX) => sampleHorizonAtNdcX(ndcX))
+          .filter(Boolean);
+        const horizonVisible = horizonSamples.length >= 2;
+        const horizonLowerBoundY = Math.min(screenHeight - margin - 18, centerY + screenHeight * 0.26);
+        const horizonFallbackHalfWidth = Math.min(screenWidth * 0.44, screenHeight * 0.68);
+        const useLowerBoundHorizon = !horizonVisible && camForward.dot(up) > 0.12;
+        const interpolateHorizonPoint = (dirX) => {
+          if (!horizonVisible) {
+            if (!useLowerBoundHorizon) return null;
+            return {
+              screenX: centerX + dirX * horizonFallbackHalfWidth,
+              screenY: horizonLowerBoundY
+            };
+          }
+          const left = horizonSamples[0];
+          const right = horizonSamples[horizonSamples.length - 1];
+          const targetNdcX = dirX < 0
+            ? THREE.MathUtils.lerp(0, left.ndcX, -dirX)
+            : THREE.MathUtils.lerp(0, right.ndcX, dirX);
+          if (targetNdcX <= left.ndcX) return left;
+          if (targetNdcX >= right.ndcX) return right;
+
+          for (let i = 1; i < horizonSamples.length; i++) {
+            const prev = horizonSamples[i - 1];
+            const next = horizonSamples[i];
+            if (targetNdcX < prev.ndcX || targetNdcX > next.ndcX) continue;
+            const alpha = (targetNdcX - prev.ndcX) / Math.max(1e-6, next.ndcX - prev.ndcX);
+            return {
+              ndcX: targetNdcX,
+              screenX: THREE.MathUtils.lerp(prev.screenX, next.screenX, alpha),
+              screenY: Math.min(THREE.MathUtils.lerp(prev.screenY, next.screenY, alpha), horizonLowerBoundY)
+            };
+          }
+          return {
+            ndcX: right.ndcX,
+            screenX: right.screenX,
+            screenY: Math.min(right.screenY, horizonLowerBoundY)
+          };
+        };
+        const getEdgeMarkerPlacement = (worldPos, preventTopEdge = false) => {
+          const camLocal = worldPos.clone().applyMatrix4(radarCamera.matrixWorldInverse);
+          let edgeDirX = camLocal.x;
+          let edgeDirY = -camLocal.y;
+          if (camLocal.z > 0) {
+            edgeDirX *= -1;
+            edgeDirY *= -1;
+          }
+          if (preventTopEdge) edgeDirY = Math.abs(edgeDirY);
+          const edgeLen = Math.hypot(edgeDirX, edgeDirY);
+          if (edgeLen < 1e-6) {
+            edgeDirX = 0;
+            edgeDirY = preventTopEdge ? 1 : -1;
+          } else {
+            edgeDirX /= edgeLen;
+            edgeDirY /= edgeLen;
+          }
+
+          let edgeX;
+          let edgeY;
+          const absX = Math.abs(edgeDirX);
+          const absY = Math.abs(edgeDirY);
+          if (absX * screenHeight > absY * screenWidth) {
+            edgeX = edgeDirX > 0 ? screenWidth - margin : margin;
+            edgeY = centerY + edgeDirY * (Math.abs(edgeX - centerX) / Math.max(absX, 1e-6));
+          } else {
+            edgeY = edgeDirY > 0 ? screenHeight - margin : margin;
+            edgeX = centerX + edgeDirX * (Math.abs(edgeY - centerY) / Math.max(absY, 1e-6));
+          }
+          return { edgeX, edgeY, edgeDirX, edgeDirY };
+        };
+        const getBottomMarkerPlacement = (dirX, dirY) => {
+          const bottomHalfWidth = centerX - margin;
+          return {
+            edgeX: centerX + THREE.MathUtils.clamp(dirX, -1, 1) * bottomHalfWidth,
+            edgeY: screenHeight - margin,
+            edgeDirX: dirX,
+            edgeDirY: -Math.max(0.35, Math.abs(dirY))
+          };
+        };
 
         // Return true if the segment camera->target intersects the planet sphere first.
         const isOccludedByPlanet = (cameraPos, targetPos, radius) => {
@@ -6249,7 +6357,7 @@
           const meteorPos = meteor.mesh.position.clone();
 
           // Keep current behavior: do not show indicator for meteors already visible on screen.
-          const screenPos = meteorPos.clone().project(this.camera);
+          const screenPos = meteorPos.clone().project(radarCamera);
           const screenX = (screenPos.x + 1) / 2 * screenWidth;
           const screenY = (-screenPos.y + 1) / 2 * screenHeight;
           const isOffScreen = screenX < 0 || screenX > screenWidth || screenY < 0 || screenY > screenHeight || screenPos.z > 1;
@@ -6274,29 +6382,42 @@
           // Forward-facing, planet-occluded targets can be shown on a horizon ring
           // instead of hard screen edge, so the heading is easier to read.
           const forwardness = tangentToMeteor.dot(tangentForward);
+          const cameraEdgePlacement = getEdgeMarkerPlacement(meteorPos, false);
+          const cameraLocal = meteorPos.clone().applyMatrix4(radarCamera.matrixWorldInverse);
+          const isFrontInCamera = cameraLocal.z < 0;
+          const isCameraUpperOrSide = isFrontInCamera && (
+            cameraEdgePlacement.edgeY <= centerY ||
+            cameraEdgePlacement.edgeX <= margin + 1 ||
+            cameraEdgePlacement.edgeX >= screenWidth - margin - 1
+          );
           // 前方かつ地面に隠れている隕石は、オフスクリーンでも地平線ライン表示に寄せる。
-          const useHorizonMarker = occludedByPlanet && forwardness > 0.0;
+          const useHorizonMarker = occludedByPlanet && forwardness > 0.0 && (horizonVisible || useLowerBoundHorizon);
+          const useCameraSpaceMarker = !occludedByPlanet && isCameraUpperOrSide;
 
           // Calculate indicator position
           let edgeX, edgeY;
-          if (useHorizonMarker) {
-            edgeX = centerX + dirX * horizonHalfWidth;
-            // ほぼ地平線上に置きつつ、方向感が消えないようにわずかに上下成分を残す。
-            edgeY = horizonBaseY + dirY * (screenHeight * 0.05);
-          } else {
-            // Find intersection with screen edge
-            const absX = Math.abs(dirX);
-            const absY = Math.abs(dirY);
-
-            if (absX * screenHeight > absY * screenWidth) {
-              // Intersects left or right edge
-              edgeX = dirX > 0 ? screenWidth - margin : margin;
-              edgeY = centerY + dirY * (Math.abs(edgeX - centerX) / absX);
+          let markerDirX = dirX;
+          let markerDirY = dirY;
+          if (useCameraSpaceMarker) {
+            edgeX = cameraEdgePlacement.edgeX;
+            edgeY = cameraEdgePlacement.edgeY;
+            markerDirX = cameraEdgePlacement.edgeDirX;
+            markerDirY = cameraEdgePlacement.edgeDirY;
+          } else if (useHorizonMarker) {
+            const horizonPoint = interpolateHorizonPoint(dirX);
+            if (horizonPoint) {
+              edgeX = horizonPoint.screenX;
+              edgeY = horizonPoint.screenY + dirY * (screenHeight * 0.028) + 6;
             } else {
-              // Intersects top or bottom edge
-              edgeY = dirY > 0 ? screenHeight - margin : margin;
-              edgeX = centerX + dirX * (Math.abs(edgeY - centerY) / absY);
+              edgeX = centerX;
+              edgeY = centerY;
             }
+          } else {
+            const edgePlacement = getBottomMarkerPlacement(dirX, dirY);
+            edgeX = edgePlacement.edgeX;
+            edgeY = edgePlacement.edgeY;
+            markerDirX = edgePlacement.edgeDirX;
+            markerDirY = edgePlacement.edgeDirY;
           }
 
           // Clamp to screen bounds
@@ -6304,7 +6425,7 @@
           edgeY = Math.max(margin, Math.min(screenHeight - margin, edgeY));
 
           // Calculate rotation angle (arrow points towards meteor)
-          const angle = Math.atan2(dirY, dirX) * 180 / Math.PI + 90;
+          const angle = Math.atan2(markerDirY, markerDirX) * 180 / Math.PI + 90;
 
           // Calculate distance for size class
           const distance = this.player.wrapper.position.distanceTo(meteorPos);
@@ -6344,27 +6465,45 @@
           dirY /= len;
 
           let edgeX, edgeY;
+          let markerDirX = dirX;
+          let markerDirY = dirY;
           const pingOccludedByPlanet = isOccludedByPlanet(camPos, pingPos, planetRadiusForOcclusion);
           const pingForwardness = tangentToPing.dot(tangentForward);
-          const useHorizonMarker = pingOccludedByPlanet && pingForwardness > 0.0;
-          if (useHorizonMarker) {
-            edgeX = centerX + dirX * horizonHalfWidth;
-            edgeY = horizonBaseY + dirY * (screenHeight * 0.05);
-          } else {
-            const absX = Math.abs(dirX);
-            const absY = Math.abs(dirY);
-            if (absX * screenHeight > absY * screenWidth) {
-              edgeX = dirX > 0 ? screenWidth - margin : margin;
-              edgeY = centerY + dirY * (Math.abs(edgeX - centerX) / absX);
+          const cameraEdgePlacement = getEdgeMarkerPlacement(pingPos, false);
+          const cameraLocal = pingPos.clone().applyMatrix4(radarCamera.matrixWorldInverse);
+          const isFrontInCamera = cameraLocal.z < 0;
+          const isCameraUpperOrSide = isFrontInCamera && (
+            cameraEdgePlacement.edgeY <= centerY ||
+            cameraEdgePlacement.edgeX <= margin + 1 ||
+            cameraEdgePlacement.edgeX >= screenWidth - margin - 1
+          );
+          const useHorizonMarker = pingOccludedByPlanet && pingForwardness > 0.0 && (horizonVisible || useLowerBoundHorizon);
+          const useCameraSpaceMarker = !pingOccludedByPlanet && isCameraUpperOrSide;
+          if (useCameraSpaceMarker) {
+            edgeX = cameraEdgePlacement.edgeX;
+            edgeY = cameraEdgePlacement.edgeY;
+            markerDirX = cameraEdgePlacement.edgeDirX;
+            markerDirY = cameraEdgePlacement.edgeDirY;
+          } else if (useHorizonMarker) {
+            const horizonPoint = interpolateHorizonPoint(dirX);
+            if (horizonPoint) {
+              edgeX = horizonPoint.screenX;
+              edgeY = horizonPoint.screenY + dirY * (screenHeight * 0.028) + 6;
             } else {
-              edgeY = dirY > 0 ? screenHeight - margin : margin;
-              edgeX = centerX + dirX * (Math.abs(edgeY - centerY) / absY);
+              edgeX = centerX;
+              edgeY = centerY;
             }
+          } else {
+            const edgePlacement = getBottomMarkerPlacement(dirX, dirY);
+            edgeX = edgePlacement.edgeX;
+            edgeY = edgePlacement.edgeY;
+            markerDirX = edgePlacement.edgeDirX;
+            markerDirY = edgePlacement.edgeDirY;
           }
           edgeX = Math.max(margin, Math.min(screenWidth - margin, edgeX));
           edgeY = Math.max(margin, Math.min(screenHeight - margin, edgeY));
 
-          const angle = Math.atan2(dirY, dirX) * 180 / Math.PI + 90;
+          const angle = Math.atan2(markerDirY, markerDirX) * 180 / Math.PI + 90;
           const distance = this.player.wrapper.position.distanceTo(pingPos);
           let sizeClass = 'far';
           if (distance < 100) sizeClass = 'close';
