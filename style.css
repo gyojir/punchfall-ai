@@ -458,6 +458,9 @@ canvas {
 }
 
 .gameover-content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     text-align: center;
     color: #fff;
 }
@@ -470,10 +473,46 @@ canvas {
     animation: gameover-pulse 1s ease-in-out infinite;
 }
 
+.gameover-content h1.rank-try-again {
+    color: #a8adb7;
+    text-shadow: 0 0 16px rgba(180, 188, 200, 0.45), 0 0 30px rgba(120, 126, 138, 0.3);
+}
+
+.gameover-content h1.rank-nice-try {
+    color: #67b7ff;
+    text-shadow: 0 0 16px rgba(70, 170, 255, 0.6), 0 0 32px rgba(40, 110, 255, 0.4);
+}
+
+.gameover-content h1.rank-well-done {
+    color: #ff9f43;
+    text-shadow: 0 0 16px rgba(255, 156, 67, 0.68), 0 0 32px rgba(255, 110, 24, 0.44);
+}
+
+.gameover-content h1.rank-awesome {
+    color: #c07cff;
+    text-shadow: 0 0 16px rgba(186, 98, 255, 0.72), 0 0 34px rgba(126, 52, 255, 0.5);
+}
+
 .gameover-content p {
     font-size: 24px;
     color: #ffaaaa;
     margin-bottom: 16px;
+}
+
+.gameover-scoreboard {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    margin: 8px 0 6px;
+}
+
+.gameover-scoreblock {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
 }
 
 .gameover-scoreline {
@@ -485,13 +524,53 @@ canvas {
     text-shadow: 0 0 10px rgba(255, 180, 90, 0.45);
 }
 
+.gameover-scoreboard .gameover-scoreline {
+    margin: 0;
+}
+
+.gameover-rank {
+    min-width: 1.2em;
+    font-size: 58px;
+    line-height: 1;
+    font-weight: 900;
+    letter-spacing: 0.08em;
+    text-align: center;
+    font-family: 'Trebuchet MS', 'Arial Black', sans-serif;
+}
+
+.gameover-rank.score-rank-d {
+    color: #7e8897;
+    text-shadow: 0 0 16px rgba(126, 136, 151, 0.45), 0 0 32px rgba(72, 78, 90, 0.28);
+}
+
+.gameover-rank.score-rank-c {
+    color: #c8ced8;
+    text-shadow: 0 0 16px rgba(200, 206, 216, 0.5), 0 0 32px rgba(118, 126, 140, 0.32);
+}
+
+.gameover-rank.score-rank-b {
+    color: #67b7ff;
+    text-shadow: 0 0 18px rgba(70, 170, 255, 0.62), 0 0 34px rgba(40, 110, 255, 0.42);
+}
+
+.gameover-rank.score-rank-a {
+    color: #ff9f43;
+    text-shadow: 0 0 18px rgba(255, 156, 67, 0.7), 0 0 34px rgba(255, 110, 24, 0.46);
+}
+
+.gameover-rank.score-rank-s {
+    color: #c07cff;
+    text-shadow: 0 0 18px rgba(186, 98, 255, 0.76), 0 0 36px rgba(126, 52, 255, 0.52);
+}
+
 .gameover-scoreline.high {
     color: #b8fff0;
     text-shadow: 0 0 10px rgba(90, 255, 220, 0.4);
-    margin-bottom: 30px;
+    margin: 4px 0 0;
 }
 
 .gameover-content button {
+    display: block;
     padding: 15px 40px;
     font-size: 20px;
     background: linear-gradient(135deg, #ff6666, #ff4444);
@@ -501,6 +580,7 @@ canvas {
     cursor: pointer;
     transition: transform 0.2s, box-shadow 0.2s;
     box-shadow: 0 4px 15px rgba(255, 68, 68, 0.4);
+    margin-top: 10px;
 }
 
 .gameover-content button:hover {

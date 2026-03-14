@@ -114,8 +114,13 @@
     <div class="gameover-content">
       <h1>GAME OVER</h1>
       <p>全ての住民が失われました...</p>
-      <div class="gameover-scoreline">SCORE: <span id="gameover-score">0</span></div>
-      <div id="gameover-newhigh" class="gameover-scoreline high" style="display: none;">NEW RECORD!</div>
+      <div class="gameover-scoreboard">
+        <div class="gameover-scoreblock">
+          <div class="gameover-scoreline">SCORE: <span id="gameover-score">0</span></div>
+          <div id="gameover-newhigh" class="gameover-scoreline high" style="display: none;">NEW RECORD!</div>
+        </div>
+        <div id="gameover-rank" class="gameover-rank score-rank-d">D</div>
+      </div>
       <button id="retry-button" type="button">リトライ</button>
     </div>
   </div>
@@ -4060,11 +4065,44 @@
 
         const go = document.getElementById('gameover-screen');
         if (!go) return;
+        const titleEl = go.querySelector('h1');
         const reasonEl = go.querySelector('p');
         const scoreEl = document.getElementById('gameover-score');
+        const rankEl = document.getElementById('gameover-rank');
         const newHighEl = document.getElementById('gameover-newhigh');
+        let titleText = 'TRY AGAIN!';
+        let titleClass = 'rank-try-again';
+        let scoreRank = 'D';
+        let scoreRankClass = 'score-rank-d';
+        if (this.score >= 10000) {
+          titleText = 'AWESOME!';
+          titleClass = 'rank-awesome';
+          scoreRank = 'S';
+          scoreRankClass = 'score-rank-s';
+        } else if (this.score >= 5000) {
+          titleText = 'WELL DONE!';
+          titleClass = 'rank-well-done';
+          scoreRank = 'A';
+          scoreRankClass = 'score-rank-a';
+        } else if (this.score >= 1000) {
+          titleText = 'NICE TRY!';
+          titleClass = 'rank-nice-try';
+          scoreRank = 'B';
+          scoreRankClass = 'score-rank-b';
+        } else if (this.score > 0) {
+          scoreRank = 'C';
+          scoreRankClass = 'score-rank-c';
+        }
+        if (titleEl) {
+          titleEl.textContent = titleText;
+          titleEl.className = titleClass;
+        }
         if (reasonEl) reasonEl.textContent = reasonText || "全ての住民が失われました...";
         if (scoreEl) scoreEl.textContent = this.formatScore(this.score);
+        if (rankEl) {
+          rankEl.textContent = scoreRank;
+          rankEl.className = `gameover-rank ${scoreRankClass}`;
+        }
         if (newHighEl) newHighEl.style.display = isNewHighScore ? 'block' : 'none';
         go.style.display = 'flex';
       }
@@ -5999,13 +6037,14 @@
 
         // Hand Animation Application
         if (this.rightHand && this.leftHand) {
-          const isMoving = this.player.keys.forward || this.player.keys.backward ||
+          const hasMoveInput = this.player.keys.forward || this.player.keys.backward ||
             this.player.keys.left || this.player.keys.right;
           const isPunching = this.punchState.right.active || this.punchState.left.active || this.isChargingPunch;
           const isAirborne = !this.player.onGround;
+          const isGroundMoving = hasMoveInput && !isAirborne && !!document.pointerLockElement;
 
           let bobY = 0, bobX = 0;
-          if (isMoving && document.pointerLockElement) {
+          if (isGroundMoving) {
             const bobSpeed = this.player.keys.sprint ? HandAnimConfig.bobSpeedSprint : HandAnimConfig.bobSpeedWalk;
             this.handBobPhase += delta * bobSpeed;
             bobY = Math.sin(this.handBobPhase) * HandAnimConfig.bobY;
@@ -6069,7 +6108,7 @@
           // Left Hand
           this.leftHand.position.set(
             -0.2 - bobX + cv.left.x + airXl,
-            this.handBaseY - (isMoving ? bobY : -bobY) + cv.left.y + airYl + this.handFloatLift, // Phase
+            this.handBaseY - (isGroundMoving ? bobY : -bobY) + cv.left.y + airYl + this.handFloatLift, // Phase
             -0.35 + cv.left.z + airZl
           );
           this.leftHand.rotation.set(0.4 + airRotXl, -0.3 + cv.left.rotY - airRotYl, Math.PI + 1.2 + cv.left.rotZ);
