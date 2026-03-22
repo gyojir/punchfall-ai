@@ -1142,3 +1142,189 @@ canvas {
         filter: drop-shadow(0 0 18px #ff2a2a) drop-shadow(0 0 34px #ffae42);
     }
 }
+
+/* ======================================================
+   スマホ UI
+   ====================================================== */
+
+/* モバイルコントロールコンテナ */
+#mobile-controls {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    pointer-events: none;
+}
+
+/* カメラスワイプゾーン（右60%） */
+#cam-swipe-zone {
+    position: absolute;
+    left: 40%;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    pointer-events: auto;
+    touch-action: none;
+    z-index: 1;
+}
+
+/* バーチャルジョイスティック */
+#joystick-zone {
+    position: absolute;
+    left: 20px;
+    bottom: 20px;
+    width: 140px;
+    height: 140px;
+    pointer-events: auto;
+    touch-action: none;
+    z-index: 3;
+}
+
+#joystick-zone #joystick-base,
+#joystick-zone #joystick-thumb {
+    transition: opacity 0.12s ease;
+}
+
+#joystick-zone.is-operating #joystick-base,
+#joystick-zone.is-operating #joystick-thumb {
+    opacity: 0.22;
+}
+
+#joystick-base {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.1);
+    border: 2px solid rgba(255, 255, 255, 0.3);
+    backdrop-filter: blur(4px);
+    box-shadow: 0 0 18px rgba(0, 0, 0, 0.4);
+}
+
+#joystick-thumb {
+    position: absolute;
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.52);
+    border: 2px solid rgba(255, 255, 255, 0.78);
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    box-shadow: 0 0 10px rgba(0, 0, 0, 0.35);
+}
+
+/* アクションボタン群 */
+#mobile-action-btns {
+    position: absolute;
+    right: 18px;
+    bottom: 18px;
+    display: flex;
+    align-items: flex-end;
+    gap: 12px;
+    z-index: 3;
+    pointer-events: auto;
+}
+
+.mobile-btn-group {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    align-items: center;
+}
+
+.mobile-btn {
+    pointer-events: auto;
+    touch-action: none;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.35);
+    background: rgba(0, 0, 0, 0.48);
+    backdrop-filter: blur(6px);
+    color: #fff;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: 'Segoe UI', Tahoma, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    letter-spacing: 0.4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    transition: background 0.08s, border-color 0.08s, transform 0.08s;
+}
+
+.mobile-btn.pressed {
+    transform: scale(0.91);
+}
+
+#btn-punch {
+    width: 117px;
+    height: 117px;
+    font-size: 45px;
+    border-color: rgba(255, 155, 50, 0.72);
+    background: rgba(55, 20, 0, 0.58);
+}
+
+#btn-punch.pressed {
+    background: rgba(255, 130, 20, 0.38);
+    border-color: rgba(255, 195, 80, 0.95);
+}
+
+#btn-jump {
+    width: 96px;
+    height: 96px;
+    font-size: 18px;
+    letter-spacing: 0.5px;
+    border-color: rgba(90, 195, 255, 0.62);
+    background: rgba(0, 30, 70, 0.58);
+}
+
+#btn-jump.pressed {
+    background: rgba(60, 170, 255, 0.3);
+    border-color: rgba(130, 220, 255, 0.95);
+}
+
+#btn-walk {
+    width: 81px;
+    height: 81px;
+    font-size: 16.5px;
+    letter-spacing: 0.5px;
+    border-color: rgba(130, 255, 100, 0.62);
+    background: rgba(0, 50, 0, 0.58);
+}
+
+#btn-walk.pressed {
+    background: rgba(80, 255, 40, 0.28);
+    border-color: rgba(160, 255, 110, 0.95);
+}
+
+/* タッチデバイス */
+@media (pointer: coarse) {
+    #mobile-controls {
+        display: block;
+    }
+
+    #message-log {
+        left: 14px;
+        bottom: 76px;
+        width: 200px;
+        max-height: 190px;
+        gap: 5px;
+    }
+
+    .message-item {
+        padding: 8px 10px;
+        border-left-width: 3px;
+        border-radius: 3px;
+        font-size: 10px;
+    }
+
+    #controls-panel {
+        display: none !important;
+    }
+
+    canvas {
+        touch-action: none;
+    }
+}

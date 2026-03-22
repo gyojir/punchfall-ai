@@ -100,6 +100,23 @@
       DEBUG CAMERA</div>
   </div>
 
+  <!-- スマホ操作UI -->
+  <div id="mobile-controls">
+    <div id="cam-swipe-zone"></div>
+    <div id="joystick-zone">
+      <div id="joystick-base">
+        <div id="joystick-thumb"></div>
+      </div>
+    </div>
+    <div id="mobile-action-btns">
+      <div class="mobile-btn-group">
+        <button id="btn-walk" class="mobile-btn" type="button">WALK</button>
+        <button id="btn-jump" class="mobile-btn" type="button">JUMP</button>
+      </div>
+      <button id="btn-punch" class="mobile-btn" type="button">🤜</button>
+    </div>
+  </div>
+
   <!-- ゲーム開始画面 -->
   <div id="start-screen">
     <div class="start-content">
@@ -1522,7 +1539,8 @@
         this.keys = {
           forward: false, backward: false, left: false, right: false,
           jump: false, sprint: false,
-          punchHeld: false, punchReleased: false
+          walkHeld: false,
+          punchHeld: false, punchReleased: false, punchTrigger: false
         };
         this.triggerFastFall = false;
 
@@ -1676,8 +1694,10 @@
           this.keys.right = false;
           this.keys.jump = false;
           this.keys.sprint = false;
+          this.keys.walkHeld = false;
           this.keys.punchHeld = false;
           this.keys.punchReleased = false;
+          this.keys.punchTrigger = false;
         }
       }
 
@@ -3911,6 +3931,7 @@
         // this.scene.add(wire);
 
         this.player = new Player(this.camera, document.body, this.scene);
+        this.isMobileMode = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ((navigator.maxTouchPoints || 0) > 0);
 
         // Punch state
         this.punchState = {
@@ -5413,6 +5434,10 @@
         this.player.speedMultiplier = this.moveSpeedMultiplier;
         this.player.jumpMultiplier = this.jumpPowerMultiplier;
         this.punchChargeMaxTime = PunchConfig.chargeMaxTime / Math.max(0.35, this.punchChargeRateMultiplier);
+        if (this.isMobileMode) {
+          const moving = this.player.keys.forward || this.player.keys.backward || this.player.keys.left || this.player.keys.right;
+          this.player.keys.sprint = moving && !this.player.keys.walkHeld;
+        }
         this.updatePowerupHud();
         this.player.update(delta, this.objects);
         // Small player footsteps while grounded and moving.
@@ -5835,7 +5860,10 @@
 
         // Punch animation logic
         // Charge while holding, punch on release
-        if (this.player.keys.punchHeld) {
+        const wantsAutoCharge = this.isMobileMode;
+        const wantsHoldCharge = wantsAutoCharge || this.player.keys.punchHeld;
+
+        if (wantsHoldCharge) {
           if (!this.isChargingPunch) {
             // Decide which hand is charging at press time
             const rightBusy = this.punchState.right.active;
@@ -5847,32 +5875,52 @@
           this.isChargingPunch = true;
           this.punchChargeTime = Math.min(this.punchChargeTime + delta, this.punchChargeMaxTime);
           this.punchCharge = this.punchChargeTime / this.punchChargeMaxTime;
-        } else {
-          if (this.isChargingPunch && this.player.keys.punchReleased) {
-            const charge = Math.max(0.1, this.punchCharge);
-            const tryStartPunch = (side) => {
-              const state = this.punchState[side];
-              if (state.active) return false;
-              state.active = true; state.time = 0; state.hasHit = false; state.charge = charge;
-              return true;
-            };
+        }
 
-            let side = null;
-            // Punch with the hand that was charging
-            if (tryStartPunch(this.chargeSide)) {
-              side = this.chargeSide;
-            }
-            if (side) {
-              this.nextPunchSide = side === 'right' ? 'left' : 'right';
-              if (this.sfx) this.sfx.play('punchSwing', { charge });
+        const shouldFirePunch = this.isChargingPunch && (
+          wantsAutoCharge
+            ? this.player.keys.punchTrigger
+            : (!this.player.keys.punchHeld && this.player.keys.punchReleased)
+        );
+
+        if (shouldFirePunch) {
+          const charge = Math.max(0.1, this.punchCharge);
+          const tryStartPunch = (side) => {
+            const state = this.punchState[side];
+            if (state.active) return false;
+            state.active = true; state.time = 0; state.hasHit = false; state.charge = charge;
+            return true;
+          };
+
+          let side = null;
+          // Punch with the hand that was charging
+          if (tryStartPunch(this.chargeSide)) {
+            side = this.chargeSide;
+          } else {
+            const otherSide = this.chargeSide === 'right' ? 'left' : 'right';
+            if (tryStartPunch(otherSide)) {
+              side = otherSide;
             }
           }
+          if (side) {
+            this.nextPunchSide = side === 'right' ? 'left' : 'right';
+            this.chargeSide = this.nextPunchSide;
+            if (this.sfx) this.sfx.play('punchSwing', { charge });
+            this.punchChargeTime = 0;
+            this.punchCharge = 0;
+            if (!wantsAutoCharge) {
+              this.isChargingPunch = false;
+            }
+          }
+        }
 
+        if (!wantsHoldCharge && !wantsAutoCharge) {
           this.isChargingPunch = false;
           this.punchChargeTime = 0;
           this.punchCharge = 0;
         }
         this.player.keys.punchReleased = false;
+        this.player.keys.punchTrigger = false;
 
         const cv = {
           right: { x: 0, y: 0, z: 0, rotY: 0, rotZ: 0, curl: 0 },
@@ -6846,8 +6894,41 @@
     const startButton = document.getElementById('start-button');
     const retryButton = document.getElementById('retry-button');
 
+    const isMobileMode =
+      ((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+        ((navigator.maxTouchPoints || 0) > 0));
+
+    const lockLandscapeOnMobile = () => {
+      if (!isMobileMode) return;
+      if (screen.orientation && screen.orientation.lock) {
+        Promise.resolve(screen.orientation.lock('landscape')).catch(() => { });
+      }
+    };
+
+    const requestFullscreenOnMobile = () => {
+      if (!isMobileMode) return;
+
+      const doc = document;
+      const root = doc.documentElement;
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        lockLandscapeOnMobile();
+        return;
+      }
+
+      const req = root.requestFullscreen || root.webkitRequestFullscreen;
+      if (req) {
+        Promise.resolve(req.call(root))
+          .then(() => { lockLandscapeOnMobile(); })
+          .catch(() => { });
+      }
+    };
+
+    document.addEventListener('fullscreenchange', lockLandscapeOnMobile);
+    document.addEventListener('webkitfullscreenchange', lockLandscapeOnMobile);
+
     const startGame = () => {
       if (gameStarted) return;
+      requestFullscreenOnMobile();
       gameStarted = true;
       game.hasGameStarted = true;
       if (game.sfx) game.sfx.resume();
@@ -6862,7 +6943,11 @@
       }
     };
 
-    if (startButton) startButton.addEventListener('click', startGame);
+    if (startButton) {
+      startButton.addEventListener('click', () => {
+        startGame();
+      });
+    }
     if (retryButton) {
       retryButton.addEventListener('click', () => {
         game.restartRun();
@@ -6874,6 +6959,194 @@
     document.addEventListener('keydown', (e) => {
       if (e.code === 'Enter' || e.code === 'Space') startGame();
     });
+  </script>
+
+  <!-- スマホ操作スクリプト -->
+  <script>
+  (function () {
+    'use strict';
+
+    var jumpBtnLabelEl = document.getElementById('btn-jump');
+    function updateJumpButtonLabel() {
+      if (!jumpBtnLabelEl) return;
+      var p = window.game && window.game.player;
+      var isAirborne = !!(p && !p.onGround);
+      var label = isAirborne ? 'FALL' : 'JUMP';
+      if (jumpBtnLabelEl.textContent !== label) {
+        jumpBtnLabelEl.textContent = label;
+      }
+    }
+    function jumpButtonLabelLoop() {
+      updateJumpButtonLabel();
+      requestAnimationFrame(jumpButtonLabelLoop);
+    }
+    jumpButtonLabelLoop();
+
+    // 横向きロック
+    function tryLockLandscape() {
+      if (screen.orientation && screen.orientation.lock) {
+        screen.orientation.lock('landscape').catch(function () {});
+      }
+    }
+    tryLockLandscape();
+    document.addEventListener('touchstart', tryLockLandscape, { once: true });
+
+    // ── バーチャルジョイスティック ────────────────────────────────
+    var joystickZone  = document.getElementById('joystick-zone');
+    var joystickThumb = document.getElementById('joystick-thumb');
+    var RADIUS = 55;
+    var jTouchId = null, jOX = 0, jOY = 0;
+
+    function joystickCenter() {
+      var r = joystickZone.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }
+
+    function applyJoy(nx, ny) {
+      var p = window.game && window.game.player;
+      if (!p) return;
+      var D = 0.18;
+      p.keys.forward  = ny < -D;
+      p.keys.backward = ny >  D;
+      p.keys.left     = nx < -D;
+      p.keys.right    = nx >  D;
+    }
+
+    joystickZone.addEventListener('touchstart', function (e) {
+      e.preventDefault();
+      if (jTouchId !== null) return;
+      var t = e.changedTouches[0];
+      jTouchId = t.identifier;
+      joystickZone.classList.add('is-operating');
+      var c = joystickCenter();
+      jOX = c.x; jOY = c.y;
+    }, { passive: false });
+
+    joystickZone.addEventListener('touchmove', function (e) {
+      e.preventDefault();
+      for (var i = 0; i < e.changedTouches.length; i++) {
+        var t = e.changedTouches[i];
+        if (t.identifier !== jTouchId) continue;
+        var dx = t.clientX - jOX, dy = t.clientY - jOY;
+        var d = Math.sqrt(dx * dx + dy * dy);
+        var r = Math.min(d, RADIUS);
+        var a = Math.atan2(dy, dx);
+        joystickThumb.style.transform =
+          'translate(calc(-50% + ' + (Math.cos(a) * r) + 'px), calc(-50% + ' + (Math.sin(a) * r) + 'px))';
+        applyJoy(Math.cos(a) * (r / RADIUS), Math.sin(a) * (r / RADIUS));
+      }
+    }, { passive: false });
+
+    function joystickEnd(e) {
+      for (var i = 0; i < e.changedTouches.length; i++) {
+        var t = e.changedTouches[i];
+        if (t.identifier !== jTouchId) continue;
+        jTouchId = null;
+        joystickZone.classList.remove('is-operating');
+        joystickThumb.style.transform = 'translate(-50%, -50%)';
+        applyJoy(0, 0);
+      }
+    }
+    joystickZone.addEventListener('touchend',    joystickEnd, { passive: false });
+    joystickZone.addEventListener('touchcancel', joystickEnd, { passive: false });
+
+    // ── カメラスワイプゾーン ──────────────────────────────────────
+    var camZone = document.getElementById('cam-swipe-zone');
+    var cTouchId = null, cLastX = 0, cLastY = 0;
+    var CAM_SENS = 0.0075;
+    var cStartX = 0, cStartY = 0, cStartTime = 0, cMoved = false;
+    var TAP_MAX_MS = 190;
+    var TAP_MAX_MOVE = 16;
+
+    camZone.addEventListener('touchstart', function (e) {
+      e.preventDefault();
+      if (cTouchId !== null) return;
+      var t = e.changedTouches[0];
+      cTouchId = t.identifier;
+      cLastX = t.clientX; cLastY = t.clientY;
+      cStartX = t.clientX; cStartY = t.clientY;
+      cStartTime = performance.now();
+      cMoved = false;
+    }, { passive: false });
+
+    camZone.addEventListener('touchmove', function (e) {
+      e.preventDefault();
+      for (var i = 0; i < e.changedTouches.length; i++) {
+        var t = e.changedTouches[i];
+        if (t.identifier !== cTouchId) continue;
+        var dx = t.clientX - cLastX, dy = t.clientY - cLastY;
+        cLastX = t.clientX; cLastY = t.clientY;
+        if (!cMoved) {
+          var totalDx = t.clientX - cStartX;
+          var totalDy = t.clientY - cStartY;
+          if (Math.sqrt(totalDx * totalDx + totalDy * totalDy) > TAP_MAX_MOVE) cMoved = true;
+        }
+        var p = window.game && window.game.player;
+        if (!p || !p.camControlsEnabled) continue;
+        p.camYaw   -= dx * CAM_SENS;
+        p.camPitch -= dy * CAM_SENS;
+        p.camPitch = Math.max(-Math.PI / 2 + 0.1, Math.min(Math.PI / 2 - 0.1, p.camPitch));
+      }
+    }, { passive: false });
+
+    function camEnd(e) {
+      for (var i = 0; i < e.changedTouches.length; i++) {
+        var t = e.changedTouches[i];
+        if (t.identifier !== cTouchId) continue;
+        var p = window.game && window.game.player;
+        var tapMs = performance.now() - cStartTime;
+        if (p && tapMs <= TAP_MAX_MS && !cMoved) {
+          p.keys.punchTrigger = true;
+        }
+        cTouchId = null;
+      }
+    }
+    camZone.addEventListener('touchend',    camEnd, { passive: false });
+    camZone.addEventListener('touchcancel', camEnd, { passive: false });
+
+    // ── アクションボタン ─────────────────────────────────────────
+    function bindBtn(id, onDown, onUp) {
+      var btn = document.getElementById(id);
+      if (!btn) return;
+      btn.addEventListener('touchstart', function (e) {
+        e.preventDefault();
+        btn.classList.add('pressed');
+        onDown && onDown();
+      }, { passive: false });
+      function release(e) {
+        e.preventDefault();
+        btn.classList.remove('pressed');
+        onUp && onUp();
+      }
+      btn.addEventListener('touchend',    release, { passive: false });
+      btn.addEventListener('touchcancel', release, { passive: false });
+    }
+
+    // パンチボタン
+    bindBtn('btn-punch',
+      function () { var p = window.game && window.game.player; if (p) { p.keys.punchTrigger = true; } },
+      function () {}
+    );
+
+    // ジャンプボタン
+    bindBtn('btn-jump',
+      function () {
+        var p = window.game && window.game.player;
+        if (!p) return;
+        if (!p.onGround) { p.triggerFastFall = true; p.jumpBuffer = 0; }
+        else             { p.jumpBuffer = 0.2; }
+        p.keys.jump = true;
+      },
+      function () { var p = window.game && window.game.player; if (p) p.keys.jump = false; }
+    );
+
+    // ダッシュボタン
+    bindBtn('btn-walk',
+      function () { var p = window.game && window.game.player; if (p) p.keys.walkHeld = true;  },
+      function () { var p = window.game && window.game.player; if (p) p.keys.walkHeld = false; }
+    );
+
+  }());
   </script>
 </body>
 
