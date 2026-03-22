@@ -6408,11 +6408,14 @@
         };
         const getBottomMarkerPlacement = (dirX, dirY) => {
           const bottomHalfWidth = centerX - margin;
+          const len = Math.hypot(dirX, dirY);
+          const normX = len > 1e-6 ? dirX / len : 0;
+          const normY = len > 1e-6 ? dirY / len : -1;
           return {
             edgeX: centerX + THREE.MathUtils.clamp(dirX, -1, 1) * bottomHalfWidth,
             edgeY: screenHeight - margin,
-            edgeDirX: dirX,
-            edgeDirY: -Math.max(0.35, Math.abs(dirY))
+            edgeDirX: normX,
+            edgeDirY: normY
           };
         };
 
